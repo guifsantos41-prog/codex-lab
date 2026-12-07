@@ -114,7 +114,8 @@ function activity(value) {
   const time = string(value.time, 24);
   const parsed = new Date(time);
   if (Number.isNaN(+parsed) || parsed.toISOString() !== time) fail('Data de atividade inválida.');
-  return { id: id(value.id), time, type: choice(value.type, ACTIVITY_TYPES), text: string(value.text, 400) };
+  string(value.text, 400);
+  return { id: id(value.id), time, type: choice(value.type, ACTIVITY_TYPES), text: value.text };
 }
 
 export function validate(value) {
@@ -195,8 +196,18 @@ export function toggleSubtask(state, itemId, subtaskId, done) {
   });
 }
 
+export function decodeBackup(bytes) {
+  if (bytes.byteLength > MAX_BACKUP_BYTES) fail('O backup excede 5 MB.');
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    fail('O arquivo não contém UTF-8 válido.');
+  }
+}
+
 export function importBackup(raw) {
-  return log(deserialize(raw), 'import', 'Backup do ProjectHub importado');
+  const state = deserialize(raw);
+  return { state, raw: serialize(state) };
 }
 
 export function clearWorkspace(state) {

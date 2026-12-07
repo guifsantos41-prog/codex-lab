@@ -1,13 +1,13 @@
 import {
-  clearWorkspace, deleteRecord, deserialize, importBackup, localDate, MAX_BACKUP_BYTES,
+  clearWorkspace, decodeBackup, deleteRecord, importBackup, localDate, MAX_BACKUP_BYTES,
   moveTask, newId, saveRecord, serialize,
 } from './model.js';
 import { demoState } from './demo.js';
-import { createStorage, STORAGE_KEY } from './storage.js';
+import { createStorage, indexedRepository, STORAGE_KEY, UnreadableSnapshot } from './storage.js';
 import { icon } from './icons.js';
 import {
   dashboardView, dataView, editorContent, escape, historyView, kanbanView,
-  pages, projectsView, roadmapView, searchResults, sidebar, subtaskRow, tasksView, topbar,
+  pages, projectsView, recoveryView, roadmapView, searchResults, sidebar, subtaskRow, tasksView, topbar,
 } from './views.js';
 
 const main = document.querySelector('#main');
@@ -21,20 +21,40 @@ const views = {
   dashboard: dashboardView, projects: projectsView, tasks: tasksView, kanban: kanbanView,
   roadmap: roadmapView, history: historyView, data: dataView,
 };
+const store = createStorage(indexedRepository(window.indexedDB), () => window.localStorage, demoState);
+const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('projecthub.workspace') : null;
 let anchor = new Date();
-let state = demoState();
-let store;
-let storageError = '';
+let state;
+let restoredAt;
+let recovery;
+let loading = false;
+let saving = false;
+let menuOpen = false;
 let noticeTimeout;
 let dialogOrigin;
 let pendingConfirm;
 let draggedTask;
 
-try {
-  store = createStorage(window.localStorage, demoState);
-  state = store.read();
-} catch {
-  storageError = 'Os dados locais não puderam ser lidos. Você pode restaurar um backup em Dados e backup.';
+function applySnapshot(snapshot) {
+  ({ state, restoredAt } = snapshot);
+  recovery = undefined;
+  resetMissingFilters();
+}
+
+async function loadWorkspace() {
+  if (loading || saving) return;
+  loading = true;
+  try {
+    applySnapshot(await store.read());
+  } catch (error) {
+    recovery = {
+      raw: error instanceof UnreadableSnapshot ? error.raw : undefined,
+      replaceable: error instanceof UnreadableSnapshot,
+    };
+  } finally {
+    loading = false;
+    render();
+  }
 }
 
 function route() {
@@ -42,15 +62,31 @@ function route() {
   return Object.hasOwn(pages, key) ? key : 'dashboard';
 }
 
+function setMenu(open) {
+  menuOpen = open;
+  nav.classList.toggle('nav-open', open);
+  const button = top.querySelector('[data-action="menu"]');
+  button.setAttribute('aria-expanded', String(open));
+  button.setAttribute('aria-label', open ? 'Fechar menu' : 'Abrir menu');
+}
+
 function render() {
-  const page = route();
-  document.documentElement.dataset.theme = state.theme;
-  document.querySelector('meta[name="theme-color"]').content = state.theme === 'dark' ? '#111624' : '#f6f8fb';
+  const page = recovery ? 'data' : route();
+  const theme = state?.theme ?? 'light';
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#111624' : '#f6f8fb';
   document.title = `${pages[page][0]} | ProjectHub`;
-  nav.innerHTML = sidebar(page, state.theme);
-  top.innerHTML = topbar(page);
-  const banner = storageError ? `<p class="warning" role="alert">${escape(storageError)}</p>` : '';
-  main.innerHTML = banner + views[page](state, filters, anchor);
+  nav.innerHTML = sidebar(page, theme, Boolean(recovery));
+  top.innerHTML = topbar(page, Boolean(recovery));
+  setMenu(menuOpen);
+  if (recovery) {
+    main.innerHTML = recoveryView(recovery.replaceable, typeof recovery.raw === 'string');
+    return;
+  }
+  const displayState = restoredAt && (page === 'history' || page === 'dashboard')
+    ? { ...state, activities: [{ type: 'import', time: restoredAt, text: 'Backup do ProjectHub importado' }, ...state.activities] }
+    : state;
+  main.innerHTML = views[page](displayState, filters, anchor);
 }
 
 function notify(message, error = false) {
@@ -69,13 +105,29 @@ function resetMissingFilters() {
   }
 }
 
-function persist(next) {
-  if (next === state) return;
-  if (!store) throw new Error('O armazenamento local está indisponível neste navegador.');
-  store.write(next);
-  state = next;
-  storageError = '';
-  resetMissingFilters();
+async function commit(write) {
+  if (loading || saving) throw new Error('Aguarde a operação de armazenamento em curso.');
+  saving = true;
+  const submit = dialog.open && dialog.querySelector('[type="submit"], [data-action="confirm"]');
+  const label = submit ? submit.textContent : '';
+  if (submit) {
+    dialog.setAttribute('aria-busy', 'true');
+    submit.textContent = 'Salvando…';
+  }
+  try {
+    applySnapshot(await write());
+    changes?.postMessage('changed');
+  } finally {
+    if (submit) {
+      dialog.removeAttribute('aria-busy');
+      submit.textContent = label;
+    }
+    saving = false;
+  }
+}
+
+async function persist(next, options) {
+  if (next !== state) await commit(() => store.write(next, options));
 }
 
 function refreshAfterEdit(message) {
@@ -88,9 +140,9 @@ function refreshAfterEdit(message) {
   if (message) notify(message);
 }
 
-function move(itemId, status) {
+async function move(itemId, status) {
   try {
-    persist(moveTask(state, itemId, status));
+    await persist(moveTask(state, itemId, status));
     refreshAfterEdit('Status da tarefa atualizado.');
     const moved = main.querySelector(`select[data-move="${itemId}"]`);
     if (moved) moved.focus();
@@ -148,13 +200,14 @@ function askDelete() {
   const count = state.tasks.filter(task => task.projectId === id).length;
   const description = `Você está prestes a excluir <strong>${escape(item.title)}</strong>.` +
     (project && count ? ` A exclusão também remove ${count} ${count === 1 ? 'tarefa vinculada' : 'tarefas vinculadas'} e suas subtarefas.` : '');
-  confirmAction(project ? 'Excluir projeto' : 'Excluir tarefa', description, 'Excluir', () => {
-    persist(deleteRecord(state, entity, id));
+  confirmAction(project ? 'Excluir projeto' : 'Excluir tarefa', description, 'Excluir', async () => {
+    await persist(deleteRecord(state, entity, id));
     return project ? 'Projeto excluído.' : 'Tarefa excluída.';
   }, true);
 }
 
-function saveForm(form) {
+async function saveForm(form) {
+  if (saving) return;
   const entity = form.dataset.entity;
   const data = Object.fromEntries(new FormData(form));
   data.id = form.dataset.id || newId();
@@ -165,7 +218,7 @@ function saveForm(form) {
     }));
   }
   try {
-    persist(saveRecord(state, entity, data));
+    await persist(saveRecord(state, entity, data));
     refreshAfterEdit(entity === 'project' ? 'Projeto salvo.' : 'Tarefa salva.');
     dialog.close();
   } catch (error) {
@@ -180,40 +233,63 @@ function modalError(message) {
 }
 
 function openSearch() {
-  if (dialog.open) return;
+  if (dialog.open || !state || recovery) return;
   showDialog('Buscar no ProjectHub', `<div class="modal-body"><label class="search-field">${icon('search', 18)}
     <input id="global-search" type="search" placeholder="Buscar projetos e tarefas" aria-label="Buscar projetos e tarefas" autofocus></label>
     <div id="search-results" class="search-content" aria-live="polite">${searchResults(state, '')}</div></div>`);
 }
 
-function exportData() {
-  const url = URL.createObjectURL(new Blob([serialize(state)], { type: 'application/json' }));
+function download(content, filename, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `projecthub-${localDate()}.json`;
+  link.download = filename;
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportData() {
+  download(serialize(state), `projecthub-${localDate()}.json`, 'application/json');
   notify('Backup exportado.');
+}
+
+function exportOriginal() {
+  const raw = recovery.raw;
+  const name = `projecthub-original-${localDate()}`;
+  // Blob's UTF-8 encoding replaces isolated surrogates. Preserve those code units in UTF-16LE.
+  if (/[\uD800-\uDFFF]/u.test(raw)) {
+    const bytes = new ArrayBuffer(raw.length * 2);
+    const view = new DataView(bytes);
+    for (let index = 0; index < raw.length; index++) view.setUint16(index * 2, raw.charCodeAt(index), true);
+    download(bytes, name + '.utf16le', 'application/octet-stream');
+  } else {
+    download(raw, name + '.txt', 'application/octet-stream');
+  }
+  notify('Cópia dos dados originais baixada.');
 }
 
 async function chooseBackup(file) {
   if (!file) return;
   try {
     if (file.size > MAX_BACKUP_BYTES) throw new Error('O backup excede 5 MB.');
-    const raw = await file.text();
-    const validated = deserialize(raw);
-    confirmAction('Importar backup', `O arquivo inclui <strong>${validated.projects.length} projeto(s)</strong> e <strong>${validated.tasks.length} tarefa(s)</strong>. A importação substituirá os dados deste navegador.`, 'Importar e substituir', () => {
-      persist(importBackup(raw));
+    const prepared = importBackup(decodeBackup(await file.arrayBuffer()));
+    const { projects, tasks } = prepared.state;
+    const warning = recovery
+      ? 'A importação substituirá os dados ilegíveis deste navegador.'
+      : 'A importação substituirá os dados deste navegador.';
+    confirmAction('Importar backup', `O arquivo inclui <strong>${projects.length} projeto(s)</strong> e <strong>${tasks.length} tarefa(s)</strong>. ${warning}`, 'Importar e substituir', async () => {
+      await commit(() => store.restore(prepared));
       return 'Backup importado.';
-    });
+    }, Boolean(recovery));
   } catch (error) {
     notify(error.message, true);
   }
 }
 
-function handleAction(button) {
+async function handleAction(button) {
+  if (saving) return;
   const { action, id, status } = button.dataset;
   switch (action) {
     case 'new-project': openEditor('project'); break;
@@ -224,7 +300,7 @@ function handleAction(button) {
     case 'close': dialog.close(); break;
     case 'confirm': {
       try {
-        const message = pendingConfirm();
+        const message = await pendingConfirm();
         refreshAfterEdit(message);
         dialog.close();
       } catch (error) {
@@ -258,19 +334,16 @@ function handleAction(button) {
       else location.hash = 'tasks';
       break;
     case 'theme':
-      persist({ ...state, theme: state.theme === 'dark' ? 'light' : 'dark' });
+      await persist({ ...state, theme: state.theme === 'dark' ? 'light' : 'dark' });
       render();
       nav.querySelector('[data-action="theme"]').focus();
       break;
     case 'history': location.hash = 'history'; break;
     case 'search': openSearch(); break;
-    case 'menu': {
-      const open = nav.classList.toggle('nav-open');
-      button.setAttribute('aria-expanded', String(open));
-      button.setAttribute('aria-label', open ? 'Fechar menu' : 'Abrir menu');
-      if (open) nav.querySelector('a[aria-current="page"]').focus();
+    case 'menu':
+      setMenu(!menuOpen);
+      if (menuOpen) nav.querySelector('a[aria-current="page"]').focus();
       break;
-    }
     case 'roadmap-prev':
     case 'roadmap-next':
       anchor.setDate(1);
@@ -285,25 +358,24 @@ function handleAction(button) {
       break;
     case 'choose-file': backupFile.click(); break;
     case 'export': exportData(); break;
+    case 'export-original': exportOriginal(); break;
+    case 'retry-storage': await loadWorkspace(); main.focus(); break;
     case 'clear-workspace':
-      confirmAction('Limpar espaço de trabalho', 'Todos os projetos, tarefas, subtarefas e atividades serão excluídos deste navegador.', 'Limpar dados', () => {
-        persist(clearWorkspace(state));
+      confirmAction('Limpar espaço de trabalho', 'Todos os projetos, tarefas, subtarefas e atividades serão excluídos deste navegador.', 'Limpar dados', async () => {
+        await persist(clearWorkspace(state), { clearRestoration: true });
         return 'Espaço de trabalho limpo.';
       }, true);
       break;
   }
 }
 
-document.addEventListener('click', event => {
+document.addEventListener('click', async event => {
   const button = event.target.closest('button[data-action]');
   try {
-    if (button) handleAction(button);
-    if (event.target.closest('.sidebar a') && nav.classList.contains('nav-open')) {
-      nav.classList.remove('nav-open');
-      const menu = top.querySelector('[data-action="menu"]');
-      menu.setAttribute('aria-expanded', 'false');
-      menu.setAttribute('aria-label', 'Abrir menu');
-      menu.focus();
+    if (button) await handleAction(button);
+    if (event.target.closest('.sidebar a') && menuOpen) {
+      setMenu(false);
+      top.querySelector('[data-action="menu"]').focus();
     }
   } catch (error) {
     notify(error.message, true);
@@ -345,6 +417,10 @@ dialog.addEventListener('input', event => {
   }
 });
 
+dialog.addEventListener('cancel', event => {
+  if (saving) event.preventDefault();
+});
+
 dialog.addEventListener('close', () => {
   pendingConfirm = undefined;
   restoreFocus();
@@ -361,8 +437,8 @@ document.addEventListener('keydown', event => {
     event.preventDefault();
     openSearch();
   }
-  if (event.key === 'Escape' && !dialog.open && nav.classList.contains('nav-open')) {
-    top.querySelector('[data-action="menu"]').click();
+  if (event.key === 'Escape' && !dialog.open && menuOpen) {
+    setMenu(false);
     top.querySelector('[data-action="menu"]').focus();
   }
 });
@@ -412,28 +488,25 @@ window.addEventListener('hashchange', () => {
     main.focus();
     return;
   }
-  if (dialog.open) dialog.close();
-  nav.classList.remove('nav-open');
+  if (!state && !recovery) return;
+  if (dialog.open && !saving) dialog.close();
+  menuOpen = false;
   render();
   window.scrollTo(0, 0);
   main.focus();
 });
 
-window.addEventListener('storage', event => {
-  if (event.key !== STORAGE_KEY && event.key !== null) return;
-  // Preserve open edits. The storage adapter will reject a stale save.
-  if (dialog.open) {
+function workspaceChanged() {
+  if (dialog.open || saving) {
     notify('Os dados mudaram em outra aba. Feche o editor e atualize a página.', true);
     return;
   }
-  try {
-    state = store.read();
-    storageError = '';
-    resetMissingFilters();
-    render();
-  } catch {
-    notify('Os dados atualizados em outra aba não puderam ser lidos.', true);
-  }
+  void loadWorkspace();
+}
+
+changes?.addEventListener('message', workspaceChanged);
+window.addEventListener('storage', event => {
+  if (event.key === STORAGE_KEY || event.key === null) workspaceChanged();
 });
 
 document.querySelector('.skip').addEventListener('click', event => {
@@ -442,4 +515,4 @@ document.querySelector('.skip').addEventListener('click', event => {
   main.scrollIntoView();
 });
 
-render();
+void loadWorkspace();

@@ -25,23 +25,23 @@ const numberFormat = new Intl.NumberFormat('pt-BR');
 const number = value => numberFormat.format(value);
 const shortDate = value => value ? dateFormat.format(new Date(value + 'T12:00:00')).replace('.', '') : 'Sem prazo';
 
-export function sidebar(route, theme) {
+export function sidebar(route, theme, recovery) {
   const nav = ([key, [label, glyph]]) => `<a class="nav-link" href="#${key}" ${key === route ? 'aria-current="page"' : ''}>${icon(glyph, 19)}<span>${label}</span></a>`;
   return `<a class="brand" href="#dashboard"><span class="brand-icon">${icon('logo', 23)}</span><span>Project<span>Hub</span></span></a>
     <nav aria-label="Navegação principal"><p class="nav-label">ESPAÇO DE TRABALHO</p>
-      ${Object.entries(pages).slice(0, 6).map(nav).join('')}
+      ${recovery ? '' : Object.entries(pages).slice(0, 6).map(nav).join('')}
       <p class="nav-label nav-secondary">PREFERÊNCIAS</p>
       ${nav(['data', pages.data])}
-      <button class="nav-link" data-action="theme" aria-pressed="${theme === 'dark'}">${icon(theme === 'dark' ? 'sun' : 'moon', 19)}<span>${theme === 'dark' ? 'Tema claro' : 'Tema escuro'}</span></button>
+      <button class="nav-link" data-action="theme" ${recovery ? 'disabled' : ''} aria-pressed="${theme === 'dark'}">${icon(theme === 'dark' ? 'sun' : 'moon', 19)}<span>${theme === 'dark' ? 'Tema claro' : 'Tema escuro'}</span></button>
     </nav>
     <div class="workspace-label"><span class="workspace-avatar">PH</span><span><strong>Meu espaço</strong><small>Armazenamento local</small></span></div>`;
 }
 
-export function topbar(route) {
+export function topbar(route, recovery) {
   return `<div class="breadcrumb"><button class="icon-button mobile-menu" data-action="menu" aria-label="Abrir menu" aria-controls="sidebar" aria-expanded="false">${icon('menu')}</button><span class="breadcrumb-root">Meu espaço</span>${icon('chevron', 13)}<strong>${pages[route][0]}</strong></div>
-    <div class="top-tools"><button class="search-trigger" data-action="search" aria-label="Buscar projetos e tarefas">${icon('search', 17)}<span>Buscar...</span><kbd>Ctrl K</kbd></button>
+    ${recovery ? '' : `<div class="top-tools"><button class="search-trigger" data-action="search" aria-label="Buscar projetos e tarefas">${icon('search', 17)}<span>Buscar...</span><kbd>Ctrl K</kbd></button>
     <button class="icon-button top-history" data-action="history" aria-label="Histórico de atividades" title="Histórico de atividades">${icon('history', 20)}</button>
-    <span class="top-avatar" aria-label="Meu espaço">PH</span></div>`;
+    <span class="top-avatar" aria-label="Meu espaço">PH</span></div>`}`;
 }
 
 export function primary(label, action, extra = '') {
@@ -280,6 +280,16 @@ export function historyView(state, filters) {
   return `${header('Atividades', 'Consulte o histórico de alterações do seu espaço de trabalho.')}
     <div class="panel filters">${selectFilter('Tipo de atividade', 'event', { '': 'Todas as atividades', ...ACTIVITY_TYPES }, filters.event)}</div>
     <div class="panel activity-panel history-panel">${activityList(entries)}</div>`;
+}
+
+export function recoveryView(replaceable, canDownload) {
+  return `${header('Recuperação de dados', 'Os dados locais não puderam ser lidos.')}
+    <section class="panel backup-card">
+      <p role="alert">Os dados locais estão em modo de recuperação. As alterações estão bloqueadas.</p>
+      ${canDownload ? `<button class="button secondary" data-action="export-original">${icon('download', 17)}Baixar dados originais</button>` : ''}
+      <button class="button secondary" data-action="retry-storage">Tentar ler novamente</button>
+      ${replaceable ? `<button class="button primary" data-action="choose-file">${icon('upload', 17)}Restaurar um backup</button>` : ''}
+    </section>`;
 }
 
 export function dataView() {

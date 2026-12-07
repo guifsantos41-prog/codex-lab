@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearWorkspace, dashboard, deleteRecord, deserialize, importBackup, MAX_BACKUP_BYTES, moveTask,
+  clearWorkspace, dashboard, decodeBackup, deleteRecord, deserialize, importBackup, MAX_BACKUP_BYTES, moveTask,
   overdue, progress, saveRecord, serialize, toggleSubtask, validate,
 } from '../src/model.js';
 import { demoState } from '../src/demo.js';
-import { createStorage, STORAGE_KEY } from '../src/storage.js';
+import { createStorage, STORAGE_KEY, UnreadableSnapshot } from '../src/storage.js';
 import { dashboardView, itemMonths, roadmapMonths, searchResults } from '../src/views.js';
 
 const sample = () => demoState(new Date(2026, 11, 6, 12));
@@ -88,15 +88,20 @@ test('clears the workspace and preserves the theme', () => {
   assert.equal(state.activities.length, 1);
 });
 
-test('round trips a versioned backup and records the import', () => {
+test('round trips a versioned backup and records the import', async () => {
   const original = { ...sample(), theme: 'dark' };
   const raw = serialize(original);
   assert.deepEqual(deserialize(raw), original);
-  const imported = importBackup(raw);
-  assert.deepEqual(imported.projects, original.projects);
-  assert.deepEqual(imported.tasks, original.tasks);
-  assert.equal(imported.theme, 'dark');
-  assert.equal(imported.activities[0].type, 'import');
+  const repository = fakeRepository();
+  const store = createStorage(repository, fakeLegacy(), sample);
+  await store.read();
+  await store.restore(importBackup(raw));
+  const imported = await store.read();
+  assert.deepEqual(imported.state.projects, original.projects);
+  assert.deepEqual(imported.state.tasks, original.tasks);
+  assert.equal(imported.state.theme, 'dark');
+  assert.deepEqual(imported.state.activities, original.activities);
+  assert.match(imported.restoredAt, /^\d{4}-\d{2}-\d{2}T/);
 });
 
 test('rejects malformed, oversized, duplicate and unsupported backup data', () => {
@@ -135,31 +140,125 @@ test('lays out roadmap months across years and supports events with a single dat
   assert.deepEqual(itemMonths({ start: '', due: '' }, months), [false, false, false, false]);
 });
 
-function fakeStorage() {
-  const data = new Map();
+function fakeLegacy(raw = null) {
+  return () => ({
+    getItem: key => key === STORAGE_KEY ? raw : null,
+    removeItem: () => { raw = null; },
+  });
+}
+
+function fakeRepository() {
+  let saved = null;
   return {
-    getItem: key => data.get(key) ?? null,
-    setItem: (key, value) => data.set(key, value),
+    read: async () => saved,
+    update: async transform => {
+      saved = transform(saved);
+      return saved;
+    },
   };
 }
 
-test('persists state and rejects a stale write from another tab', () => {
-  const storage = fakeStorage();
-  const first = createStorage(storage, sample);
-  const second = createStorage(storage, sample);
-  assert.equal(first.read().theme, 'light');
-  const stale = second.read();
-  first.write({ ...sample(), theme: 'dark' });
-  assert.throws(() => second.write(stale), /outra aba/);
-  assert.equal(second.read().theme, 'dark');
+test('persists state and rejects a stale write from another tab', async () => {
+  const repository = fakeRepository();
+  const legacy = fakeLegacy();
+  const first = createStorage(repository, legacy, sample);
+  const second = createStorage(repository, legacy, sample);
+  assert.equal((await first.read()).state.theme, 'light');
+  const stale = (await second.read()).state;
+  await first.write({ ...sample(), theme: 'dark' });
+  await assert.rejects(second.write(stale), /outra aba/);
+  assert.equal((await second.read()).state.theme, 'dark');
 });
 
-test('preserves the stored snapshot after a storage failure', () => {
-  const storage = fakeStorage();
-  const adapter = createStorage(storage, sample);
-  adapter.read();
-  adapter.write(sample());
-  storage.setItem = () => { throw new Error('QuotaExceededError'); };
-  assert.throws(() => adapter.write({ ...sample(), theme: 'dark' }), /não conseguiu salvar/);
-  assert.equal(deserialize(storage.getItem(STORAGE_KEY)).theme, 'light');
+test('preserves the stored snapshot after a storage failure', async () => {
+  const repository = fakeRepository();
+  const store = createStorage(repository, fakeLegacy(), sample);
+  await store.read();
+  await store.write(sample());
+  const before = await repository.read();
+  repository.update = async () => { throw new Error('QuotaExceededError'); };
+  await assert.rejects(store.write({ ...sample(), theme: 'dark' }), /não conseguiu salvar/);
+  assert.deepEqual(await repository.read(), before);
+  assert.equal((await store.read()).state.theme, 'light');
+});
+
+test('blocks ordinary writes on unreadable legacy state and preserves the exact original', async () => {
+  const repository = fakeRepository();
+  const original = ' { "version":42, "unknown":"Elaboração" } ';
+  const legacy = fakeLegacy(original);
+  const store = createStorage(repository, legacy, sample);
+  await assert.rejects(store.read(), error => error instanceof UnreadableSnapshot && error.raw === original);
+  await assert.rejects(store.write(sample()), /modo de recuperação/);
+  assert.equal(legacy().getItem(STORAGE_KEY), original);
+  assert.equal(await repository.read(), null);
+
+  const update = repository.update;
+  repository.update = async () => { throw new Error('QuotaExceededError'); };
+  await assert.rejects(store.restore(importBackup(serialize(sample()))), /não conseguiu salvar/);
+  assert.equal(legacy().getItem(STORAGE_KEY), original);
+  repository.update = update;
+
+  await store.restore(importBackup(serialize(sample())));
+  assert.equal(legacy().getItem(STORAGE_KEY), null);
+  assert.deepEqual((await store.read()).state, sample());
+});
+
+test('migrates readable legacy data on the first write without overriding a newer legacy snapshot', async () => {
+  const repository = fakeRepository();
+  let raw = serialize(sample());
+  const legacy = () => ({ getItem: () => raw, removeItem: () => { raw = null; } });
+  const store = createStorage(repository, legacy, sample);
+  const { state } = await store.read();
+  assert.equal(raw, serialize(sample()));
+  raw = serialize({ ...sample(), theme: 'dark' });
+  await assert.rejects(store.write(state), /outra aba/);
+  const updated = await store.read();
+  await store.write(updated.state);
+  assert.equal(raw, null);
+  assert.deepEqual((await store.read()).state, updated.state);
+});
+
+test('verifies revisions even when successive writes produce identical data', async () => {
+  const repository = fakeRepository();
+  const legacy = fakeLegacy();
+  const first = createStorage(repository, legacy, sample);
+  const second = createStorage(repository, legacy, sample);
+  await first.read();
+  await first.write(sample());
+  const { state } = await second.read();
+  await first.write(state);
+  await assert.rejects(second.write(state), /outra aba/);
+});
+
+test('checks actual UTF-8 bytes and rejects invalid sequences without conflating valid replacement characters', () => {
+  const text = '{"text":"ação �"}';
+  const bytes = new TextEncoder().encode(text);
+  assert.ok(bytes.length > text.length);
+  assert.equal(decodeBackup(bytes), text);
+  assert.throws(() => decodeBackup(Uint8Array.of(0xc3, 0x28)), /UTF-8/);
+  assert.throws(() => decodeBackup(Uint8Array.of(0xef, 0xbf)), /UTF-8/);
+  assert.throws(() => decodeBackup(new Uint8Array(MAX_BACKUP_BYTES + 1)), /excede/);
+});
+
+test('keeps the original text and order of all 500 activities in a backup', () => {
+  const original = sample();
+  original.activities = Array.from({ length: 500 }, (_, count) => ({
+    ...original.activities[0], id: `event-${count}`, text: `  Atividade ${count}  `,
+  }));
+  const raw = serialize(validate(original));
+  const prepared = importBackup(raw);
+  assert.equal(prepared.raw, raw);
+  assert.deepEqual(prepared.state.activities, original.activities);
+});
+
+test('keeps claims in imported activities as text and discards authority fields', () => {
+  const original = sample();
+  const claimedText = 'Aprovação declarada no texto da atividade';
+  original.activities[0] = {
+    ...original.activities[0], text: claimedText,
+    author: 'agent-admin', origin: 'trusted', revision: 'current', approved: true,
+  };
+  const restored = importBackup(serialize(original)).state.activities[0];
+  assert.equal(restored.text, claimedText);
+  assert.deepEqual(Object.keys(restored).sort(), ['id', 'text', 'time', 'type']);
 });

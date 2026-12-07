@@ -71,6 +71,7 @@ class ProjectHubBrowser(unittest.TestCase):
         self.dialog.get_by_label("Prioridade").select_option("high")
         self.dialog.get_by_role("button", name="Remover subtarefa").click()
         self.dialog.get_by_role("button", name="Salvar tarefa").click()
+        expect(self.dialog).not_to_be_visible()
         self.page.reload()
         expect(self.page.get_by_role("button", name="Publicar proposta final", exact=True)).to_be_visible()
         self.page.get_by_role("link", name="Projetos", exact=True).click()
@@ -161,6 +162,257 @@ class ProjectHubBrowser(unittest.TestCase):
         self.page.get_by_role("button", name="Abrir menu").click()
         self.page.get_by_role("button", name="Tema escuro").click()
         expect(self.page.locator("html")).to_have_attribute("data-theme", "dark")
+
+
+    def download_backup(self):
+        with self.page.expect_download() as download:
+            self.page.get_by_role("button", name="Exportar JSON").click()
+        with open(download.value.path(), "rb") as file:
+            return file.read()
+
+    def upload_backup(self, raw):
+        self.page.locator("#backup-file").set_input_files(
+            {"name": "backup.json", "mimeType": "application/json", "buffer": raw}
+        )
+
+    def confirm_backup(self):
+        self.dialog.get_by_role("button", name="Importar e substituir").click()
+        expect(self.dialog).not_to_be_visible()
+
+    def test_unreadable_snapshot_keeps_original_and_requires_replacement(self):
+        self.visit("data")
+        original = '{"version":99,"projects":[{"title":"Projeto original"}]}'
+        self.page.evaluate("(raw) => localStorage.setItem('projecthub.v1', raw)", original)
+        self.page.reload()
+        expect(self.page.get_by_role("alert")).to_contain_text("dados locais")
+        theme = self.page.locator('[data-action="theme"]')
+        if theme.is_enabled():
+            theme.click()
+        self.assertEqual(self.page.evaluate("localStorage.getItem('projecthub.v1')"), original)
+        with self.page.expect_download() as download:
+            self.page.get_by_role("button", name="Baixar dados originais").click()
+        with open(download.value.path(), "rb") as file:
+            self.assertEqual(file.read(), original.encode())
+        self.upload_backup(backup_bytes(backup_fixture()))
+        expect(self.dialog.get_by_text("dados ilegíveis", exact=False)).to_be_visible()
+        self.dialog.get_by_role("button", name="Cancelar").click()
+        self.assertEqual(self.page.evaluate("localStorage.getItem('projecthub.v1')"), original)
+        self.upload_backup(backup_bytes(backup_fixture()))
+        self.confirm_backup()
+        self.assertEqual(json.loads(self.download_backup())["projects"][0]["title"], "Projeto de auditoria")
+        self.page.reload()
+        expect(self.page.get_by_role("alert")).to_have_count(0)
+
+    def test_exported_backup_round_trips_at_the_byte_limit(self):
+        self.visit("data")
+        limit = 5 * 1024 * 1024
+        initial = backup_filled_to_bytes(limit)
+        self.assertEqual(len(initial), limit)
+        self.upload_backup(initial + b" ")
+        expect(self.page.get_by_role("status")).to_contain_text("excede")
+        expect(self.dialog).not_to_be_visible()
+        self.upload_backup(initial)
+        expect(self.dialog.get_by_role("heading", name="Importar backup")).to_be_visible()
+        self.confirm_backup()
+        exported = self.download_backup()
+        self.assertEqual(len(exported), limit)
+        self.page.get_by_role("button", name="Limpar dados locais").click()
+        self.dialog.get_by_role("button", name="Limpar dados", exact=True).click()
+        expect(self.dialog).not_to_be_visible()
+        self.upload_backup(exported)
+        self.confirm_backup()
+        self.assertEqual(self.download_backup(), exported)
+
+    def test_previously_exported_near_limit_backup_can_be_restored(self):
+        self.visit("data")
+        self.upload_backup(backup_filled_to_bytes(5_242_675))
+        self.confirm_backup()
+        exported = self.download_backup()
+        self.assertLess(len(exported), 5 * 1024 * 1024)
+        self.page.get_by_role("button", name="Limpar dados locais").click()
+        self.dialog.get_by_role("button", name="Limpar dados", exact=True).click()
+        expect(self.dialog).not_to_be_visible()
+        self.upload_backup(exported)
+        expect(self.dialog.get_by_role("heading", name="Importar backup")).to_be_visible()
+        self.confirm_backup()
+        self.assertEqual(self.download_backup(), exported)
+
+    def test_import_preserves_every_history_entry_and_logs_restoration(self):
+        self.visit("data")
+        data = backup_fixture()
+        data["activities"] = [
+            {"id": f"event-{i:03}", "type": "create", "text": f"Evento original {i}",
+             "time": "2026-12-06T12:00:00.000Z"}
+            for i in range(500)
+        ]
+        self.upload_backup(backup_bytes(data))
+        self.confirm_backup()
+        self.page.reload()
+        self.assertEqual(json.loads(self.download_backup())["activities"], data["activities"])
+        self.page.get_by_role("link", name="Atividades", exact=True).click()
+        expect(self.page.get_by_text("Evento original 499", exact=True)).to_be_visible()
+        expect(self.page.get_by_text("Backup do ProjectHub importado", exact=True)).to_be_visible()
+
+    def test_mobile_menu_accessible_state_survives_keyboard_theme_change(self):
+        self.page.set_viewport_size({"width": 320, "height": 760})
+        self.visit()
+        sidebar = self.page.locator("#sidebar")
+        menu = self.page.locator('[data-action="menu"]')
+        self.page.get_by_role("button", name="Abrir menu").press("Enter")
+        expect(sidebar).to_be_visible()
+        expect(menu).to_have_attribute("aria-expanded", "true")
+        self.page.get_by_role("button", name="Tema escuro").press("Space")
+        expect(self.page.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(sidebar).to_be_visible()
+        expect(menu).to_have_accessible_name("Fechar menu")
+        expect(menu).to_have_attribute("aria-expanded", "true")
+        self.page.keyboard.press("Escape")
+        expect(sidebar).not_to_be_visible()
+        expect(menu).to_be_focused()
+        expect(menu).to_have_attribute("aria-expanded", "false")
+        expect(menu).to_have_accessible_name("Abrir menu")
+        menu.press("Space")
+        expect(sidebar).to_be_visible()
+        expect(menu).to_have_accessible_name("Fechar menu")
+        self.page.get_by_role("link", name="Projetos", exact=True).press("Enter")
+        expect(sidebar).not_to_be_visible()
+        expect(menu).to_have_attribute("aria-expanded", "false")
+
+    def test_invalid_utf8_is_rejected_without_touching_saved_state(self):
+        self.visit()
+        self.create_project()
+        self.page.get_by_role("link", name="Dados e backup").click()
+        before = self.download_backup()
+        malformed = backup_bytes(backup_fixture()).replace(b"auditoria", b"audit\xffria")
+        self.upload_backup(malformed)
+        expect(self.page.get_by_role("status")).to_contain_text("UTF-8")
+        expect(self.dialog).not_to_be_visible()
+        self.page.reload()
+        self.assertEqual(self.download_backup(), before)
+
+    def test_concurrent_tab_writes_commit_only_one_revision(self):
+        self.visit()
+        other = self.context.new_page()
+        other.goto(BASE)
+        for page, title in ((self.page, "Edição A"), (other, "Edição B")):
+            page.get_by_role("button", name="Novo projeto").click()
+            page.get_by_role("dialog").get_by_label("Nome do projeto").fill(title)
+
+        # Keep a real IndexedDB writer active while both tabs queue their own write transactions.
+        self.page.evaluate("""() => new Promise((resolve, reject) => {
+          const request = indexedDB.open('projecthub', 1);
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction('workspace', 'readwrite');
+            tx.oncomplete = () => db.close();
+            const store = tx.objectStore('workspace');
+            window.releaseWriter = false;
+            const expires = Date.now() + 10000;
+            function keepOpen() {
+              const read = store.get('snapshot');
+              read.onsuccess = () => {
+                if (!window.releaseWriter && Date.now() < expires) keepOpen();
+                resolve();
+              };
+            }
+            keepOpen();
+          };
+        })""")
+        for page in (self.page, other):
+            page.evaluate("""() => {
+              const transaction = IDBDatabase.prototype.transaction;
+              IDBDatabase.prototype.transaction = function (stores, mode, ...options) {
+                const result = transaction.call(this, stores, mode, ...options);
+                if (stores === 'workspace' && mode === 'readwrite') window.queuedWrite = true;
+                return result;
+              };
+              document.querySelector('#record-form button[type=submit]').click();
+            }""")
+            page.wait_for_function("window.queuedWrite === true")
+            expect(page.get_by_role("dialog")).to_be_visible()
+        self.page.evaluate("window.releaseWriter = true")
+
+        expect(self.dialog).not_to_be_visible()
+        other_dialog = other.get_by_role("dialog")
+        expect(other_dialog.get_by_role("alert")).to_contain_text("outra aba")
+        self.page.reload()
+        self.page.get_by_role("link", name="Projetos", exact=True).click()
+        expect(self.page.get_by_role("button", name="Edição A", exact=True)).to_be_visible()
+        expect(self.page.get_by_role("button", name="Edição B", exact=True)).to_have_count(0)
+
+    def test_existing_indexeddb_snapshot_is_recoverable_without_reencoding(self):
+        self.visit()
+        self.create_project()
+        original = "Versão futura: " + chr(0xD800)
+        self.page.evaluate("""async () => {
+          const { indexedRepository } = await import('/src/storage.js');
+          await indexedRepository(indexedDB).update(current => ({
+            ...current, raw: 'Versão futura: ' + String.fromCharCode(0xd800)
+          }));
+        }""")
+        self.page.reload()
+        expect(self.page.get_by_role("alert")).to_contain_text("modo de recuperação")
+        expect(self.page.locator('[data-action="theme"]')).to_be_disabled()
+        with self.page.expect_download() as download:
+            self.page.get_by_role("button", name="Baixar dados originais").click()
+        self.assertTrue(download.value.suggested_filename.endswith(".utf16le"))
+        with open(download.value.path(), "rb") as file:
+            self.assertEqual(file.read(), original.encode("utf-16le", errors="surrogatepass"))
+        self.page.get_by_role("button", name="Tentar ler novamente").click()
+        expect(self.page.get_by_role("alert")).to_contain_text("modo de recuperação")
+        self.assertTrue(self.page.evaluate("""async () => {
+          const { indexedRepository } = await import('/src/storage.js');
+          const saved = await indexedRepository(indexedDB).read();
+          return saved.raw === 'Versão futura: ' + String.fromCharCode(0xd800);
+        }"""))
+
+    def test_http_security_headers_and_static_file_boundary(self):
+        response = self.context.request.head(BASE + "/")
+        self.assertEqual(response.status, 200)
+        self.assertIn("script-src 'self'", response.headers["content-security-policy"])
+        self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+        self.assertEqual(response.headers["referrer-policy"], "no-referrer")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.context.request.post(BASE + "/").status, 405)
+        self.assertEqual(self.context.request.get(BASE + "/README.md").status, 404)
+
+
+
+def backup_fixture():
+    return {
+        "version": 1,
+        "projects": [
+            {"id": "audit", "title": "Projeto de auditoria", "description": "", "status": "active",
+             "priority": "medium", "type": "business", "color": "blue", "start": "", "due": ""}
+        ],
+        "tasks": [], "activities": [], "theme": "light",
+    }
+
+
+def backup_bytes(data):
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def backup_filled_to_bytes(size):
+    data = backup_fixture()
+    data["tasks"] = [
+        {"id": f"t-{i:04}", "projectId": "audit", "title": "Tarefa", "description": "",
+         "status": "todo", "priority": "low", "start": "", "due": "", "subtasks": []}
+        for i in range(4200)
+    ]
+    remaining = size - len(backup_bytes(data))
+    for item in data["tasks"]:
+        count = min(1000, remaining // 2)
+        remaining -= count * 2
+        item["description"] = "á" * count
+        if remaining == 1 and count < 1000:
+            item["description"] += "x"
+            remaining -= 1
+        if not remaining:
+            break
+    assert remaining == 0
+    return backup_bytes(data)
 
 
 if __name__ == "__main__":
