@@ -1,0 +1,38 @@
+const paths = {
+  logo: 'M12 2.8 21 7.9v8.2l-9 5.1-9-5.1V7.9z M3 7.9l9 5.1 9-5.1 M12 13v8.2 M7.5 5.35l9 5.1',
+  grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  folder: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  checkSquare: 'M9 11l3 3 8-8 M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11',
+  kanban: 'M3 4h18v16H3z M9 4v16 M15 4v16 M5.5 8h1 M11.5 8h1 M17.5 8h1',
+  roadmap: 'M4 5h8 M8 12h8 M12 19h8 M4 3v4 M20 17v4',
+  history: 'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2',
+  database: 'M4 6c0-4 16-4 16 0s-16 4-16 0v12c0 4 16 4 16 0V6 M4 12c0 4 16 4 16 0',
+  moon: 'M20.9 13.4A9 9 0 0 1 10.6 3.1 9 9 0 1 0 20.9 13.4z',
+  sun: 'M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
+  search: 'M15.5 15.5 21 21 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0z',
+  plus: 'M12 5v14 M5 12h14',
+  arrow: 'M4 12h15 M13 6l6 6-6 6',
+  left: 'M19 12H4 M10 6l-6 6 6 6',
+  chevron: 'M9 6l6 6-6 6',
+  circleCheck: 'M8 12l3 3 5-6 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z',
+  clock: 'M12 6v6l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z',
+  stack: 'M12 3l9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',
+  calendar: 'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',
+  more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+  edit: 'M14 5l5 5 M4 20l5-1L21 7l-4-4L5 15z',
+  trash: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5',
+  menu: 'M4 6h16 M4 12h16 M4 18h16',
+  close: 'M6 6l12 12 M18 6 6 18',
+  download: 'M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5',
+  upload: 'M12 16V4 M7 9l5-5 5 5 M4 15v5h16v-5',
+  filter: 'M4 6h16 M7 12h10 M10 18h4',
+  flag: 'M5 21V4 M5 5c5-5 9 5 15 0v10c-6 5-10-5-15 0',
+  globe: 'M3 12h18 M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18z M12 3c-5 5-5 13 0 18 M12 3c5 5 5 13 0 18',
+  wallet: 'M3 7a2 2 0 0 1 2-2h13v3 M3 7v11a2 2 0 0 0 2 2h15V8H5a2 2 0 0 1-2-1 M20 12h-5v4h5',
+  megaphone: 'M3 10h5l11-5v14L8 14H3z M6 14l2 6h4',
+  spark: 'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z',
+};
+
+export function icon(name, size = 20) {
+  return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
+}

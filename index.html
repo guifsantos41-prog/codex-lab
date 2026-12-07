@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f8fb">
+  <title>ProjectHub | Gestão de projetos</title>
+  <link rel="icon" href="./src/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./src/styles.css">
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Pular para o conteúdo</a>
+  <aside class="sidebar" id="sidebar"></aside>
+  <div class="workspace">
+    <header class="topbar" id="topbar"></header>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <dialog id="editor" aria-labelledby="dialog-title"></dialog>
+  <input type="file" id="backup-file" accept=".json,application/json" hidden>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <noscript>Ative o JavaScript no navegador para usar o ProjectHub.</noscript>
+</body>
+</html>
