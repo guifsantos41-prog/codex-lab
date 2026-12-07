@@ -23,7 +23,7 @@ Na primeira abertura aparecem projetos de exemplo. Para iniciar com um espaço v
 | Tarefas | Cadastrar e editar tarefas vinculadas a projetos. Adicionar, renomear, marcar e remover subtarefas no editor. Filtrar por projeto, status, prioridade e prazo. |
 | Kanban | Mover tarefas entre quatro colunas por arrastar e soltar ou pelo seletor de status, que funciona com teclado e toque. |
 | Roadmap | Visualizar seis meses de projetos e tarefas. Escolher o mês inicial, voltar ao mês atual e filtrar por projeto. Uma única data marca o mês correspondente. |
-| Atividades | Consultar e filtrar as 500 alterações mais recentes, incluindo mudanças de status e importações. |
+| Atividades | Consultar e filtrar até 500 atividades, com a última restauração local exibida separadamente. |
 | Dados e backup | Exportar ou restaurar dados em JSON e limpar o espaço mediante confirmação. |
 | Preferências | Alternar entre tema claro e escuro. Abrir a busca por título ou descrição com `Ctrl+K` ou `⌘K`. |
 
@@ -39,7 +39,7 @@ O progresso de um projeto é calculado pela proporção de tarefas concluídas. 
 | --- | --- |
 | `index.html` | Estrutura semântica, ponto de entrada e regiões para navegação, diálogos e avisos. |
 | `src/model.js` | Validação do esquema v1, operações nos registros, histórico, cálculos do dashboard e JSON. |
-| `src/storage.js` | Leitura e gravação em `localStorage` usando a chave `projecthub.v1`. |
+| `src/storage.js` | Snapshot e revisão no IndexedDB, leitura do legado `localStorage` e modo de recuperação. |
 | `src/app.js` | Eventos da interface, rotas, filtros, confirmação de alterações e atualização das telas. |
 | `src/views.js` | Telas, controles, formulários e representação mensal do roadmap. |
 | `src/styles.css` e `src/icons.js` | Layout responsivo, estilos dos temas, estados visuais e ícones da interface. |
@@ -48,9 +48,15 @@ O progresso de um projeto é calculado pela proporção de tarefas concluídas. 
 
 ### Dados e segurança
 
-Cada gravação usa um único snapshot. Se a gravação falhar, a interface mantém o estado anterior e informa o erro. O app atualiza outras abas quando possível e bloqueia a gravação quando detecta que o snapshot já mudou. O armazenamento pertence à origem e ao perfil do navegador. Os dados não são sincronizados entre dispositivos.
+Cada gravação compara a revisão e persiste o snapshot em uma transação de leitura e escrita do IndexedDB. Aguarde a confirmação da interface antes de recarregar ou fechar a aba. Quando outra aba salva primeiro, a aba que ficou com a revisão obsoleta recebe um conflito e precisa atualizar a página. A interface usa BroadcastChannel para avisos entre abas, quando disponível. O armazenamento pertence à origem e ao perfil do navegador e fica sujeito à cota, às permissões e à retenção do navegador. Os dados não são sincronizados entre dispositivos.
 
-A importação exige confirmação após validar o JSON v1, o limite de 5 MB, as datas, os identificadores e os vínculos. Campos desconhecidos são descartados. Textos são escapados na renderização e o servidor inclui Content Security Policy para scripts e estilos locais, além de limitar os caminhos publicados. O backup JSON e os dados locais são armazenados em texto simples.
+O primeiro acesso lê os dados da chave legada `projecthub.v1` quando ainda inexiste um snapshot no IndexedDB. A primeira gravação confirmada migra os dados. A limpeza da chave legada só é tentada depois do commit e o IndexedDB passa a ser a fonte dos dados. Na atualização da versão anterior, recarregue todas as abas para evitar que uma aba antiga continue gravando no armazenamento legado.
+
+Se a leitura falhar, o modo de recuperação bloqueia alterações comuns. Quando o navegador entrega o conteúdo original, ele pode ser baixado antes de tentar novamente ou confirmar a substituição por um backup válido. A cópia bruta usa UTF-8 quando o texto pode ser representado sem perdas, e UTF-16LE quando contém unidades substitutas isoladas. Se o navegador impedir o acesso ao armazenamento, restaure o acesso e tente a leitura novamente.
+
+A importação só pede confirmação após validar a codificação UTF-8, o esquema JSON v1 e o tamanho final do snapshot. O limite é de 5.242.880 bytes. O backup preserva os até 500 registros do histórico, inclusive sua ordem. A última restauração fica em metadados locais e é exibida no histórico. A exportação inclui as atividades do snapshot. Campos desconhecidos são descartados. Textos são escapados na renderização e o servidor inclui Content Security Policy para scripts e estilos locais, além de limitar os caminhos publicados. O backup e o armazenamento local contêm dados em texto simples.
+
+Consulte [QUALITY.md](QUALITY.md) para evidências das correções e [ROADMAP.md](ROADMAP.md) para os requisitos de integração com agentes.
 
 ## Testes
 
@@ -68,4 +74,4 @@ python -B tests/browser_test.py -v
 
 Se o Chromium estiver em outro caminho, informe `CHROMIUM_PATH`. Para validar outra instância, configure `PROJECTHUB_URL`. A aplicação e a suíte do Node.js funcionam sem Playwright.
 
-Os fluxos de navegador cobrem cadastro, alteração e exclusão em cascata, subtarefas, Kanban por arrastar e teclado, roadmap, busca, exportação, rejeição de arquivo inválido, restauração, tema persistente e layout móvel.
+Os fluxos de navegador cobrem cadastro, alteração e exclusão em cascata, subtarefas, Kanban por arrastar e teclado, roadmap, busca, exportação, rejeição de arquivo inválido, restauração, tema persistente, layout móvel, recuperação do snapshot, concorrência entre abas, UTF-8 inválido e restauração no limite de bytes e de histórico.
