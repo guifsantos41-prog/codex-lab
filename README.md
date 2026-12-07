@@ -1,2 +1,71 @@
-# codex-lab
-Ambiente de testes e desenvolvimento autônomo com IA.
+# ProjectHub
+
+Aplicativo web em português brasileiro para gerenciar projetos pessoais e empresariais. Funciona em um único navegador, com HTML, CSS e módulos JavaScript nativos e sem dependências de produção.
+
+## Execução
+
+Requer Node.js 20 ou superior. Na raiz do `codex-lab`, execute:
+
+```sh
+npm start
+```
+
+Abra [http://127.0.0.1:3000](http://127.0.0.1:3000) no navegador da máquina que executa o servidor. O endereço padrão escuta apenas nessa máquina. As variáveis `HOST` e `PORT` configuram a interface e a porta quando necessário.
+
+Na primeira abertura aparecem projetos de exemplo. Para iniciar com um espaço vazio, abra **Dados e backup → Limpar dados locais** e confirme. Use **Exportar JSON** para guardar uma cópia antes da limpeza ou para transferir seu espaço a outro navegador.
+
+## Funcionalidades
+
+| Área | O que você pode fazer |
+| --- | --- |
+| Visão geral | Conferir projetos ativos, tarefas totais, concluídas e atrasadas, próxima entrega, progresso por projeto e atividades recentes. |
+| Projetos | Criar, editar e excluir projetos. Filtrar por categoria, prioridade e status. Abrir as tarefas pelo título do projeto. |
+| Tarefas | Cadastrar e editar tarefas vinculadas a projetos. Adicionar, renomear, marcar e remover subtarefas no editor. Filtrar por projeto, status, prioridade e prazo. |
+| Kanban | Mover tarefas entre quatro colunas por arrastar e soltar ou pelo seletor de status, que funciona com teclado e toque. |
+| Roadmap | Visualizar seis meses de projetos e tarefas. Escolher o mês inicial, voltar ao mês atual e filtrar por projeto. Uma única data marca o mês correspondente. |
+| Atividades | Consultar e filtrar as 500 alterações mais recentes, incluindo mudanças de status e importações. |
+| Dados e backup | Exportar ou restaurar dados em JSON e limpar o espaço mediante confirmação. |
+| Preferências | Alternar entre tema claro e escuro. Abrir a busca por título ou descrição com `Ctrl+K` ou `⌘K`. |
+
+O progresso de um projeto é calculado pela proporção de tarefas concluídas. O status do projeto pode ser ajustado no editor. Uma tarefa aberta fica atrasada quando o prazo é anterior à data local atual. A exclusão de um projeto também remove as tarefas e subtarefas vinculadas.
+
+## Planejamento e arquitetura
+
+1. Definir o modelo de projetos, tarefas, subtarefas, histórico e preferências, com validação de datas e vínculos.
+2. Implementar as telas sobre um único estado, com persistência local, confirmação de operações destrutivas e rotas por fragmento de URL.
+3. Validar regras de negócio com Node.js, testar fluxos no navegador e revisar responsividade, teclado e tratamento de dados importados.
+
+| Componente | Responsabilidade |
+| --- | --- |
+| `index.html` | Estrutura semântica, ponto de entrada e regiões para navegação, diálogos e avisos. |
+| `src/model.js` | Validação do esquema v1, operações nos registros, histórico, cálculos do dashboard e JSON. |
+| `src/storage.js` | Leitura e gravação em `localStorage` usando a chave `projecthub.v1`. |
+| `src/app.js` | Eventos da interface, rotas, filtros, confirmação de alterações e atualização das telas. |
+| `src/views.js` | Telas, controles, formulários e representação mensal do roadmap. |
+| `src/styles.css` e `src/icons.js` | Layout responsivo, estilos dos temas, estados visuais e ícones da interface. |
+| `src/demo.js` | Espaço de exemplo usado quando inexiste um estado salvo. |
+| `server.mjs` | Servidor HTTP estático em Node.js, com lista de caminhos públicos e cabeçalhos de segurança. |
+
+### Dados e segurança
+
+Cada gravação usa um único snapshot. Se a gravação falhar, a interface mantém o estado anterior e informa o erro. O app atualiza outras abas quando possível e bloqueia a gravação quando detecta que o snapshot já mudou. O armazenamento pertence à origem e ao perfil do navegador. Os dados não são sincronizados entre dispositivos.
+
+A importação exige confirmação após validar o JSON v1, o limite de 5 MB, as datas, os identificadores e os vínculos. Campos desconhecidos são descartados. Textos são escapados na renderização e o servidor inclui Content Security Policy para scripts e estilos locais, além de limitar os caminhos publicados. O backup JSON e os dados locais são armazenados em texto simples.
+
+## Testes
+
+Execute a suíte de regras, persistência e renderização com o runner nativo do Node.js:
+
+```sh
+npm test
+```
+
+Os testes de navegador requerem Python com Playwright e Chromium. Com o servidor em execução:
+
+```sh
+python -B tests/browser_test.py -v
+```
+
+Se o Chromium estiver em outro caminho, informe `CHROMIUM_PATH`. Para validar outra instância, configure `PROJECTHUB_URL`. A aplicação e a suíte do Node.js funcionam sem Playwright.
+
+Os fluxos de navegador cobrem cadastro, alteração e exclusão em cascata, subtarefas, Kanban por arrastar e teclado, roadmap, busca, exportação, rejeição de arquivo inválido, restauração, tema persistente e layout móvel.
