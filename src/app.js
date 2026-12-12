@@ -3,7 +3,7 @@ import {
   moveTask, newId, saveRecord, serialize,
 } from './model.js';
 import { demoState } from './demo.js';
-import { createStorage, indexedRepository, STORAGE_KEY, UnreadableSnapshot } from './storage.js';
+import { createStorage, DivergentSnapshots, indexedRepository, STORAGE_KEY, UnreadableSnapshot } from './storage.js';
 import { icon } from './icons.js';
 import {
   dashboardView, dataView, editorContent, escape, historyView, kanbanView,
@@ -28,6 +28,7 @@ let state;
 let restoredAt;
 let recovery;
 let loading = false;
+let legacyRefreshPending = false;
 let saving = false;
 let menuOpen = false;
 let noticeTimeout;
@@ -41,19 +42,26 @@ function applySnapshot(snapshot) {
   resetMissingFilters();
 }
 
+async function readWorkspace() {
+  try {
+    applySnapshot(await store.read());
+  } catch (error) {
+    recovery = error instanceof DivergentSnapshots ? error : {
+      raw: error instanceof UnreadableSnapshot ? error.raw : undefined,
+      replaceable: error instanceof UnreadableSnapshot,
+    };
+  }
+}
+
 async function loadWorkspace() {
   if (loading || saving) return;
   loading = true;
   try {
-    applySnapshot(await store.read());
-  } catch (error) {
-    recovery = {
-      raw: error instanceof UnreadableSnapshot ? error.raw : undefined,
-      replaceable: error instanceof UnreadableSnapshot,
-    };
+    await readWorkspace();
   } finally {
     loading = false;
     render();
+    if (legacyRefreshPending) void refreshLegacy();
   }
 }
 
@@ -80,7 +88,7 @@ function render() {
   top.innerHTML = topbar(page, Boolean(recovery));
   setMenu(menuOpen);
   if (recovery) {
-    main.innerHTML = recoveryView(recovery.replaceable, typeof recovery.raw === 'string');
+    main.innerHTML = recoveryView(recovery, recovery instanceof DivergentSnapshots);
     return;
   }
   const displayState = restoredAt && (page === 'history' || page === 'dashboard')
@@ -116,6 +124,8 @@ async function commit(write) {
   }
   try {
     applySnapshot(await write());
+    // A legacy client can write after the IndexedDB comparison and before oncomplete.
+    await readWorkspace();
     changes?.postMessage('changed');
   } finally {
     if (submit) {
@@ -123,6 +133,7 @@ async function commit(write) {
       submit.textContent = label;
     }
     saving = false;
+    if (legacyRefreshPending) setTimeout(refreshLegacy, 0);
   }
 }
 
@@ -137,7 +148,13 @@ function refreshAfterEdit(message) {
   main.querySelectorAll('.table-wrap, .kanban-board').forEach((area, index) => {
     area.scrollLeft = offsets[index] || 0;
   });
-  if (message) notify(message);
+  if (message) {
+    if (recovery instanceof DivergentSnapshots) {
+      notify('Gravação confirmada no IndexedDB. A cópia legada mudou.', true);
+    } else {
+      notify(message);
+    }
+  }
 }
 
 async function move(itemId, status) {
@@ -255,9 +272,8 @@ function exportData() {
   notify('Backup exportado.');
 }
 
-function exportOriginal() {
-  const raw = recovery.raw;
-  const name = `projecthub-original-${localDate()}`;
+function exportOriginal(raw = recovery.raw, label = 'original') {
+  const name = `projecthub-${label}-${localDate()}`;
   // Blob's UTF-8 encoding replaces isolated surrogates. Preserve those code units in UTF-16LE.
   if (/[\uD800-\uDFFF]/u.test(raw)) {
     const bytes = new ArrayBuffer(raw.length * 2);
@@ -265,31 +281,44 @@ function exportOriginal() {
     for (let index = 0; index < raw.length; index++) view.setUint16(index * 2, raw.charCodeAt(index), true);
     download(bytes, name + '.utf16le', 'application/octet-stream');
   } else {
-    download(raw, name + '.txt', 'application/octet-stream');
+    download(raw, name + (label === 'original' ? '.txt' : '.json'), 'application/octet-stream');
   }
   notify('Cópia dos dados originais baixada.');
 }
 
+function chooseConflictCopy(source) {
+  const conflict = recovery;
+  const label = source === 'current' ? 'IndexedDB' : 'localStorage';
+  confirmAction('Resolver divergência', `A cópia do ${label} será usada como espaço de trabalho. Exporte as duas cópias antes de continuar.`, 'Confirmar escolha', async () => {
+    await commit(() => store.resolve(conflict, source));
+    return 'Cópia selecionada.';
+  }, true);
+}
+
 async function chooseBackup(file) {
   if (!file) return;
+  const context = recovery;
   try {
     if (file.size > MAX_BACKUP_BYTES) throw new Error('O backup excede 5 MB.');
     const prepared = importBackup(decodeBackup(await file.arrayBuffer()));
+    if (context !== recovery || loading || saving) throw new Error('Os dados mudaram. Selecione o backup novamente.');
     const { projects, tasks } = prepared.state;
-    const warning = recovery
-      ? 'A importação substituirá os dados ilegíveis deste navegador.'
-      : 'A importação substituirá os dados deste navegador.';
+    const conflict = context instanceof DivergentSnapshots;
+    const warning = conflict
+      ? 'O arquivo passará a ser o espaço de trabalho. Exporte as duas cópias antes de continuar.'
+      : (context ? 'A importação substituirá os dados ilegíveis deste navegador.'
+        : 'A importação substituirá os dados deste navegador.');
     confirmAction('Importar backup', `O arquivo inclui <strong>${projects.length} projeto(s)</strong> e <strong>${tasks.length} tarefa(s)</strong>. ${warning}`, 'Importar e substituir', async () => {
-      await commit(() => store.restore(prepared));
+      await commit(() => conflict ? store.resolve(context, 'backup', prepared) : store.restore(prepared));
       return 'Backup importado.';
-    }, Boolean(recovery));
+    }, Boolean(context));
   } catch (error) {
     notify(error.message, true);
   }
 }
 
 async function handleAction(button) {
-  if (saving) return;
+  if (loading || saving) return;
   const { action, id, status } = button.dataset;
   switch (action) {
     case 'new-project': openEditor('project'); break;
@@ -359,6 +388,10 @@ async function handleAction(button) {
     case 'choose-file': backupFile.click(); break;
     case 'export': exportData(); break;
     case 'export-original': exportOriginal(); break;
+    case 'export-current': exportOriginal(recovery.currentRaw, 'indexeddb'); break;
+    case 'export-legacy': exportOriginal(recovery.legacyRaw, 'localstorage'); break;
+    case 'use-current': chooseConflictCopy('current'); break;
+    case 'use-legacy': chooseConflictCopy('legacy'); break;
     case 'retry-storage': await loadWorkspace(); main.focus(); break;
     case 'clear-workspace':
       confirmAction('Limpar espaço de trabalho', 'Todos os projetos, tarefas, subtarefas e atividades serão excluídos deste navegador.', 'Limpar dados', async () => {
@@ -504,9 +537,28 @@ function workspaceChanged() {
   void loadWorkspace();
 }
 
+async function refreshLegacy() {
+  if (!legacyRefreshPending || loading || saving) return;
+  legacyRefreshPending = false;
+  if (dialog.open) {
+    dialog.close();
+    notify('Os dados legados mudaram. A operação aberta foi cancelada.', true);
+  }
+  await loadWorkspace();
+  if (recovery instanceof DivergentSnapshots) main.focus();
+}
+
+function legacyChanged() {
+  legacyRefreshPending = true;
+  void refreshLegacy();
+}
+
 changes?.addEventListener('message', workspaceChanged);
 window.addEventListener('storage', event => {
-  if (event.key === STORAGE_KEY || event.key === null) workspaceChanged();
+  if (event.key === STORAGE_KEY || event.key === null) legacyChanged();
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted) legacyChanged();
 });
 
 document.querySelector('.skip').addEventListener('click', event => {

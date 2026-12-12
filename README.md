@@ -50,7 +50,15 @@ O progresso de um projeto é calculado pela proporção de tarefas concluídas. 
 
 Cada gravação compara a revisão e persiste o snapshot em uma transação de leitura e escrita do IndexedDB. Aguarde a confirmação da interface antes de recarregar ou fechar a aba. Quando outra aba salva primeiro, a aba que ficou com a revisão obsoleta recebe um conflito e precisa atualizar a página. A interface usa BroadcastChannel para avisos entre abas, quando disponível. O armazenamento pertence à origem e ao perfil do navegador e fica sujeito à cota, às permissões e à retenção do navegador. Os dados não são sincronizados entre dispositivos.
 
-O primeiro acesso lê os dados da chave legada `projecthub.v1` quando ainda inexiste um snapshot no IndexedDB. A primeira gravação confirmada migra os dados. A limpeza da chave legada só é tentada depois do commit e o IndexedDB passa a ser a fonte dos dados. Na atualização da versão anterior, recarregue todas as abas para evitar que uma aba antiga continue gravando no armazenamento legado.
+O primeiro acesso lê a chave legada `projecthub.v1` se ainda não houver um snapshot no IndexedDB. A primeira gravação confirmada migra os dados para o IndexedDB e mantém a chave legada intacta. O IndexedDB registra qual conteúdo legado foi reconhecido. Uma nova gravação de uma aba antiga pode gerar uma divergência, inclusive se a chave for removida e depois recriada.
+
+Quando o ProjectHub mostrar **Recuperação de dados** por divergência:
+
+1. Use **Baixar cópia do IndexedDB** e **Baixar cópia do localStorage**. Guarde os dois arquivos separadamente. Se uma cópia contiver unidades UTF-16 isoladas, o arquivo bruto terá extensão `.utf16le` e precisará de reparo antes de ser importado como JSON UTF-8.
+2. Confira qual cópia contém os dados que devem ficar ativos. Escolha **Usar cópia do IndexedDB** ou **Usar cópia do localStorage** e confirme. O aplicativo usa a cópia selecionada como um todo. Para preservar alterações de ambas, revise os dois arquivos separadamente e use **Restaurar um backup** com um JSON v1 reconciliado e válido.
+3. Se os dados mudarem antes da confirmação, baixe novamente as cópias exibidas e revise a escolha. **Cancelar** mantém as duas origens e o bloqueio. Depois de resolver, atualize as abas antigas para evitar novas escritas na chave legada.
+
+A interface bloqueia alterações comuns enquanto houver divergência. A escolha confirmada fica registrada no mesmo commit do IndexedDB. Uma nova alteração legada volta a acionar a recuperação.
 
 Se a leitura falhar, o modo de recuperação bloqueia alterações comuns. Quando o navegador entrega o conteúdo original, ele pode ser baixado antes de tentar novamente ou confirmar a substituição por um backup válido. A cópia bruta usa UTF-8 quando o texto pode ser representado sem perdas, e UTF-16LE quando contém unidades substitutas isoladas. Se o navegador impedir o acesso ao armazenamento, restaure o acesso e tente a leitura novamente.
 
@@ -72,6 +80,6 @@ Os testes de navegador requerem Python com Playwright e Chromium. Com o servidor
 python -B tests/browser_test.py -v
 ```
 
-Se o Chromium estiver em outro caminho, informe `CHROMIUM_PATH`. Para validar outra instância, configure `PROJECTHUB_URL`. A aplicação e a suíte do Node.js funcionam sem Playwright.
+Se o Chromium estiver em outro caminho, informe `CHROMIUM_PATH`. Para validar outra instância, configure `PROJECTHUB_URL`. Os testes de migração carregam os arquivos antigos do commit `c0d9715c44f63050e09d6770e71df9930e44ceeb` em outra aba da mesma origem. Tenha esse commit disponível no clone Git usado pelos testes. A aplicação e a suíte do Node.js funcionam sem Playwright.
 
 Os fluxos de navegador cobrem cadastro, alteração e exclusão em cascata, subtarefas, Kanban por arrastar e teclado, roadmap, busca, exportação, rejeição de arquivo inválido, restauração, tema persistente, layout móvel, recuperação do snapshot, concorrência entre abas, UTF-8 inválido e restauração no limite de bytes e de histórico.

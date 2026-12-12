@@ -19,6 +19,34 @@ export class UnreadableSnapshot extends Error {
   }
 }
 
+export class DivergentSnapshots extends Error {
+  constructor(currentRaw, legacyRaw) {
+    super('Há versões divergentes dos dados locais. Exporte as duas cópias antes de decidir.');
+    this.currentRaw = currentRaw;
+    this.legacyRaw = legacyRaw;
+    this.canUseCurrent = isReadable(currentRaw);
+    this.canUseLegacy = isReadable(legacyRaw);
+  }
+}
+
+function isReadable(raw) {
+  try {
+    deserialize(raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function legacyFingerprint(raw) {
+  if (raw === null) return null;
+  // JSON string encoding distinguishes even isolated UTF-16 code units.
+  if (!globalThis.crypto?.subtle) return 'raw:' + raw;
+  const bytes = new TextEncoder().encode(JSON.stringify(raw));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return 'sha256:' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 // The read and conditional put execute in one readwrite transaction.
 export function indexedRepository(indexedDB) {
   let opening;
@@ -79,13 +107,16 @@ class RevisionConflict extends Error {
 
 export function createStorage(repository, legacyStorage, initialState) {
   let baseline;
-  let recovery = false;
+  let recovery;
 
   const legacyRaw = () => legacyStorage().getItem(STORAGE_KEY);
 
-  async function commit(state, raw, { restore = false, clearRestoration = false } = {}) {
+  async function commit(state, raw, { restore = false, clearRestoration = false, resolution } = {}) {
     const expected = baseline;
-    if (!expected || (recovery && !restore)) {
+    const allowed = !recovery || (recovery instanceof DivergentSnapshots
+      ? resolution === recovery
+      : restore);
+    if (!expected || !allowed) {
       throw new Error('O armazenamento está em modo de recuperação. Nenhum dado foi gravado.');
     }
 
@@ -93,13 +124,15 @@ export function createStorage(repository, legacyStorage, initialState) {
     try {
       saved = await repository.update(current => {
         if (Boolean(current) !== expected.persisted || (current?.revision ?? null) !== expected.revision ||
-            (!current && legacyRaw() !== expected.raw)) {
+            legacyRaw() !== expected.legacy) {
           throw new RevisionConflict();
         }
         return {
           revision: newId(),
           raw,
           restoredAt: restore ? new Date().toISOString() : (clearRestoration ? null : restorationTime(current)) ?? NO_RESTORATION,
+          // Keep the legacy key intact. A compare followed by removeItem could erase a write from an old tab.
+          legacyFingerprint: expected.fingerprint ?? current?.legacyFingerprint ?? null,
         };
       });
     } catch (error) {
@@ -107,16 +140,8 @@ export function createStorage(repository, legacyStorage, initialState) {
       throw new Error('O navegador não conseguiu salvar os dados. Verifique o espaço e as permissões.', { cause: error });
     }
 
-    baseline = { persisted: true, revision: saved.revision, raw: null };
-    recovery = false;
-    if (expected.raw !== null) {
-      // The IndexedDB snapshot is authoritative after commit, even if legacy cleanup fails.
-      try {
-        if (legacyRaw() === expected.raw) legacyStorage().removeItem(STORAGE_KEY);
-      } catch {
-        // A cleanup failure must not turn a committed write into a reported failure.
-      }
-    }
+    baseline = { ...expected, persisted: true, revision: saved.revision };
+    recovery = undefined;
     return { state, restoredAt: restorationTime(saved) };
   }
 
@@ -124,25 +149,35 @@ export function createStorage(repository, legacyStorage, initialState) {
     async read() {
       baseline = undefined;
       const saved = await repository.read();
-      const raw = saved ? saved.raw : legacyRaw();
-      const reference = { persisted: Boolean(saved), revision: saved?.revision ?? null, raw: saved ? null : raw };
-      let state;
-      try {
-        state = !saved && raw === null ? initialState() : deserialize(raw);
-      } catch (error) {
-        baseline = reference;
-        recovery = true;
-        throw new UnreadableSnapshot(raw, error);
+      const legacy = legacyRaw();
+      const fingerprint = await legacyFingerprint(legacy);
+      baseline = { persisted: Boolean(saved), revision: saved?.revision ?? null, legacy, fingerprint };
+      recovery = undefined;
+      if (saved && legacy !== null && legacy !== saved.raw && fingerprint !== saved.legacyFingerprint) {
+        recovery = new DivergentSnapshots(saved.raw, legacy);
+        throw recovery;
       }
-      baseline = reference;
-      recovery = false;
-      return { state, restoredAt: restorationTime(saved) };
+      const raw = saved ? saved.raw : legacy;
+      try {
+        const state = !saved && raw === null ? initialState() : deserialize(raw);
+        return { state, restoredAt: restorationTime(saved) };
+      } catch (error) {
+        recovery = new UnreadableSnapshot(raw, error);
+        throw recovery;
+      }
     },
     write(state, { clearRestoration = false } = {}) {
       return commit(state, serialize(state), { clearRestoration });
     },
     restore(prepared) {
       return commit(prepared.state, prepared.raw, { restore: true });
+    },
+    resolve(conflict, source, prepared) {
+      if (!(conflict instanceof DivergentSnapshots) || conflict !== recovery) throw new RevisionConflict();
+      if (source === 'backup') return commit(prepared.state, prepared.raw, { restore: true, resolution: conflict });
+      if (source !== 'current' && source !== 'legacy') throw new Error('Cópia inválida.');
+      const raw = source === 'current' ? conflict.currentRaw : conflict.legacyRaw;
+      return commit(deserialize(raw), raw, { clearRestoration: source === 'legacy', resolution: conflict });
     },
   };
 }

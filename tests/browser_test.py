@@ -3,7 +3,10 @@
 import json
 import os
 import shutil
+import subprocess
 import unittest
+from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -366,6 +369,279 @@ class ProjectHubBrowser(unittest.TestCase):
           const saved = await indexedRepository(indexedDB).read();
           return saved.raw === 'Versão futura: ' + String.fromCharCode(0xd800);
         }"""))
+
+
+    def legacy_page(self):
+        revision = "c0d9715c44f63050e09d6770e71df9930e44ceeb"
+        root = Path(__file__).resolve().parents[1]
+        names = subprocess.check_output(
+            ["git", "ls-tree", "-r", "--name-only", revision, "--", "index.html", "src"], cwd=root, text=True
+        ).splitlines()
+        assets = {
+            "/" + name: subprocess.check_output(["git", "show", f"{revision}:{name}"], cwd=root)
+            for name in names
+        }
+        types = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+
+        def serve(route):
+            path = urlsplit(route.request.url).path
+            if path == "/":
+                path = "/index.html"
+            if path in assets:
+                route.fulfill(content_type=types[Path(path).suffix], body=assets[path])
+            else:
+                route.continue_()
+
+        old = self.context.new_page()
+        old.route(BASE + "/**", serve)
+        old.goto(BASE + "/#projects")
+        return old
+
+    def add_project(self, page, title):
+        page.get_by_role("button", name="Novo projeto").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("Nome do projeto").fill(title)
+        dialog.get_by_role("button", name="Salvar projeto").click()
+        expect(dialog).to_be_hidden()
+        expect(page.get_by_role("status")).to_have_text("Projeto salvo.")
+
+    def legacy_raw(self):
+        return self.page.evaluate("localStorage.getItem('projecthub.v1')")
+
+    def native_snapshot(self):
+        return self.page.evaluate("""async () => {
+          const { indexedRepository } = await import('/src/storage.js');
+          return indexedRepository(indexedDB).read();
+        }""")
+
+    def copy_bytes(self, name, page=None):
+        page = page or self.page
+        with page.expect_download() as pending:
+            page.get_by_role("button", name=name).click()
+        return Path(pending.value.path()).read_bytes()
+
+    def expect_divergence(self):
+        expect(self.page.get_by_role("alert")).to_contain_text("versões divergentes")
+        expect(self.page.locator('[data-action="theme"]')).to_be_disabled()
+        expect(self.page.get_by_role("button", name="Limpar dados locais")).to_have_count(0)
+        expect(self.page.get_by_role("button", name="Novo projeto")).to_have_count(0)
+
+    def test_migration_rejects_legacy_write_before_comparison(self):
+        old = self.legacy_page()
+        self.add_project(old, "Base da migração")
+        self.visit("data")
+        blocker = self.context.new_page()
+        blocker.goto(BASE)
+        blocker.evaluate("""() => new Promise((resolve, reject) => {
+          const request = indexedDB.open('projecthub', 1);
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const db = request.result;
+            const tx = db.transaction('workspace', 'readwrite');
+            tx.oncomplete = () => db.close();
+            const store = tx.objectStore('workspace');
+            const deadline = Date.now() + 12000;
+            function keepOpen() {
+              store.get('snapshot').onsuccess = () => {
+                if (!window.releaseWriter && Date.now() < deadline) keepOpen();
+                resolve();
+              };
+            }
+            keepOpen();
+          };
+        })""")
+        self.page.evaluate("""() => {
+          const transaction = IDBDatabase.prototype.transaction;
+          IDBDatabase.prototype.transaction = function (stores, mode, ...options) {
+            const tx = transaction.call(this, stores, mode, ...options);
+            if (mode === 'readwrite') window.migrationQueued = true;
+            return tx;
+          };
+        }""")
+        self.page.get_by_role("button", name="Tema escuro").click()
+        self.page.wait_for_function("() => window.migrationQueued === true", polling=50)
+        self.add_project(old, "Escrito antes da comparação")
+        raw = self.legacy_raw()
+        blocker.evaluate("window.releaseWriter = true")
+        expect(self.page.get_by_role("status")).to_contain_text("outra aba")
+        self.assertIsNone(self.native_snapshot())
+        self.assertEqual(self.legacy_raw(), raw)
+        self.page.reload()
+        self.page.get_by_role("button", name="Tema escuro").click()
+        expect(self.page.locator("html")).to_have_attribute("data-theme", "dark")
+        expected = json.loads(raw)
+        expected["theme"] = "dark"
+        self.assertEqual(json.loads(self.native_snapshot()["raw"]), expected)
+
+    def test_migration_detects_legacy_write_between_put_and_commit(self):
+        old = self.legacy_page()
+        self.add_project(old, "Base da migração")
+        self.visit("data")
+        self.page.evaluate("""() => {
+          const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function (...args) {
+            const request = put.apply(this, args);
+            const store = this;
+            store.transaction.addEventListener('complete', () => { window.migrationCompleted = true; });
+            const deadline = Date.now() + 12000;
+            request.addEventListener('success', () => {
+              window.migrationPut = true;
+              function keepOpen() {
+                store.get('snapshot').onsuccess = () => {
+                  if (!window.releaseWriter && Date.now() < deadline) keepOpen();
+                };
+              }
+              keepOpen();
+            });
+            return request;
+          };
+        }""")
+        self.page.get_by_role("button", name="Tema escuro").click()
+        self.page.wait_for_function("() => window.migrationPut === true", polling=50)
+        self.add_project(old, "Escrito durante a transação")
+        self.assertFalse(self.page.evaluate("Boolean(window.migrationCompleted)"))
+        raw = self.legacy_raw()
+        self.page.evaluate("window.releaseWriter = true")
+        self.expect_divergence()
+        snapshot = self.native_snapshot()
+        self.assertEqual(self.copy_bytes("Baixar cópia do IndexedDB"), snapshot["raw"].encode())
+        self.assertEqual(self.copy_bytes("Baixar cópia do localStorage"), raw.encode())
+        self.assertNotIn("Escrito durante a transação", snapshot["raw"])
+        self.page.get_by_role("button", name="Usar cópia do localStorage").click()
+        self.dialog.get_by_role("button", name="Cancelar").click()
+        self.assertEqual(self.native_snapshot(), snapshot)
+        self.assertEqual(self.legacy_raw(), raw)
+        self.page.reload()
+        self.expect_divergence()
+        self.page.get_by_role("button", name="Usar cópia do localStorage").click()
+        self.dialog.get_by_role("button", name="Confirmar escolha").click()
+        expect(self.dialog).to_be_hidden()
+        self.assertEqual(self.download_backup(), raw.encode())
+        self.page.reload()
+        self.assertEqual(self.download_backup(), raw.encode())
+        self.assertEqual(self.legacy_raw(), raw)
+
+    def test_migration_detects_later_legacy_edits_deletions_and_recreated_key(self):
+        old = self.legacy_page()
+        self.add_project(old, "Base da migração")
+        self.visit("projects")
+        current_card = self.page.locator(".project-card").filter(has_text="Portfólio Pessoal")
+        current_card.get_by_role("button", name="Editar", exact=True).click()
+        self.dialog.get_by_role("button", name="Excluir", exact=True).click()
+        self.dialog.get_by_role("button", name="Excluir", exact=True).click()
+        expect(self.dialog).to_be_hidden()
+        current = self.native_snapshot()
+        self.assertFalse(any(p["id"] == "project-4" for p in json.loads(current["raw"])["projects"]))
+        old.get_by_role("link", name="Tarefas", exact=True).click()
+        old.get_by_role("button", name="Revisar versão mobile", exact=True).click()
+        editor = old.get_by_role("dialog")
+        editor.get_by_label("Título da tarefa").fill("Tarefa atualizada na aba antiga")
+        editor.get_by_role("button", name="Salvar tarefa").click()
+        expect(editor).to_be_hidden()
+        old.get_by_role("link", name="Projetos", exact=True).click()
+        old_card = old.locator(".project-card").filter(has_text="Aplicativo Financeiro")
+        old_card.get_by_role("button", name="Editar", exact=True).click()
+        editor.get_by_role("button", name="Excluir", exact=True).click()
+        editor.get_by_role("button", name="Excluir", exact=True).click()
+        expect(editor).to_be_hidden()
+        self.expect_divergence()
+        legacy = self.legacy_raw()
+        reopened = self.context.new_page()
+        reopened.goto(BASE)
+        expect(reopened.get_by_role("alert")).to_contain_text("versões divergentes")
+        self.assertEqual(self.copy_bytes("Baixar cópia do IndexedDB", reopened), current["raw"].encode())
+        self.assertEqual(self.copy_bytes("Baixar cópia do localStorage", reopened), legacy.encode())
+        for copy in (json.loads(current["raw"]), json.loads(legacy)):
+            self.assertTrue(copy["activities"])
+            self.assertTrue(copy["tasks"])
+            project_ids = {p["id"] for p in copy["projects"]}
+            self.assertTrue(all(t["projectId"] in project_ids for t in copy["tasks"]))
+        self.assertIn("Tarefa atualizada na aba antiga", legacy)
+        self.assertFalse(any(t["projectId"] == "project-2" for t in json.loads(legacy)["tasks"]))
+        self.page.get_by_role("button", name="Usar cópia do IndexedDB").click()
+        self.dialog.get_by_role("button", name="Confirmar escolha").click()
+        expect(self.dialog).to_be_hidden()
+        self.assertEqual(self.native_snapshot()["raw"], current["raw"])
+        self.assertEqual(self.legacy_raw(), legacy)
+        reopened.evaluate("localStorage.removeItem('projecthub.v1')")
+        expect(old.get_by_role("button", name="Base da migração", exact=True)).to_have_count(0)
+        self.add_project(old, "Escrito após recriar a chave")
+        self.expect_divergence()
+        self.page.reload()
+        self.expect_divergence()
+        self.assertEqual(self.copy_bytes("Baixar cópia do IndexedDB"), current["raw"].encode())
+        self.assertEqual(self.copy_bytes("Baixar cópia do localStorage"), self.legacy_raw().encode())
+        self.assertIn("Escrito após recriar a chave", self.legacy_raw())
+
+    def test_recovery_for_previous_migration_without_legacy_fingerprint(self):
+        old = self.legacy_page()
+        self.add_project(old, "Projeto exclusivo do legado")
+        self.visit("data")
+        old_raw = self.legacy_raw()
+        current = backup_fixture()
+        current["projects"][0]["title"] = "Projeto exclusivo do IndexedDB"
+        current_raw = backup_bytes(current).decode()
+        self.page.evaluate("""async raw => {
+          const { indexedRepository } = await import('/src/storage.js');
+          await indexedRepository(indexedDB).update(() => ({ revision: 'previous-migration', raw }));
+        }""", current_raw)
+        self.page.reload()
+        self.expect_divergence()
+        self.assertEqual(self.copy_bytes("Baixar cópia do IndexedDB"), current_raw.encode())
+        self.assertEqual(self.copy_bytes("Baixar cópia do localStorage"), old_raw.encode())
+        legacy_project = next(p for p in json.loads(old_raw)["projects"]
+                              if p["title"] == "Projeto exclusivo do legado")
+        current["projects"].append(legacy_project)
+        reviewed = backup_bytes(current)
+        self.upload_backup(reviewed)
+        expect(self.dialog.get_by_role("heading", name="Importar backup")).to_be_visible()
+        self.confirm_backup()
+        self.page.reload()
+        self.assertEqual(json.loads(self.download_backup()), current)
+        self.assertEqual(self.legacy_raw(), old_raw)
+
+    def test_migration_native_abort_and_retry_when_legacy_cleanup_is_denied(self):
+        old = self.legacy_page()
+        self.add_project(old, "Base da migração")
+        self.visit("data")
+        original = self.legacy_raw()
+        self.page.evaluate("""() => {
+          const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function (...args) {
+            const request = put.apply(this, args);
+            if (!window.abortInjected) {
+              window.abortInjected = true;
+              request.addEventListener('success', () => {
+                window.putSucceeded = true;
+                this.transaction.abort();
+              });
+            }
+            return request;
+          };
+          const removeItem = Storage.prototype.removeItem;
+          window.cleanupAttempts = 0;
+          Storage.prototype.removeItem = function (key) {
+            if (key === 'projecthub.v1') {
+              window.cleanupAttempts++;
+              throw new DOMException('Limpeza bloqueada pelo teste', 'SecurityError');
+            }
+            return removeItem.call(this, key);
+          };
+        }""")
+        self.page.get_by_role("button", name="Tema escuro").click()
+        expect(self.page.get_by_role("status")).to_contain_text("não conseguiu salvar")
+        self.assertTrue(self.page.evaluate("window.putSucceeded"))
+        self.assertIsNone(self.native_snapshot())
+        self.assertEqual(self.legacy_raw(), original)
+        self.page.get_by_role("button", name="Tema escuro").click()
+        expect(self.page.locator("html")).to_have_attribute("data-theme", "dark")
+        expected = json.loads(original)
+        expected["theme"] = "dark"
+        self.assertEqual(json.loads(self.native_snapshot()["raw"]), expected)
+        self.assertEqual(self.legacy_raw(), original)
+        self.assertEqual(self.page.evaluate("window.cleanupAttempts"), 0)
+        self.page.reload()
+        self.assertEqual(json.loads(self.download_backup()), expected)
 
     def test_http_security_headers_and_static_file_boundary(self):
         response = self.context.request.head(BASE + "/")

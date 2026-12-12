@@ -282,11 +282,25 @@ export function historyView(state, filters) {
     <div class="panel activity-panel history-panel">${activityList(entries)}</div>`;
 }
 
-export function recoveryView(replaceable, canDownload) {
+export function recoveryView(recovery, divergent) {
+  if (divergent) {
+    return `${header('Recuperação de dados', 'O navegador tem duas cópias do espaço de trabalho.')}
+      <section class="panel backup-card">
+        <p role="alert">Há versões divergentes no IndexedDB e no localStorage. As alterações estão bloqueadas.</p>
+        <p>Baixe as duas cópias. Depois, confirme qual deve ser usada ou importe um backup revisado por você.</p>
+        ${typeof recovery.currentRaw === 'string' ? '<button class="button secondary" data-action="export-current">Baixar cópia do IndexedDB</button>' : ''}
+        <button class="button secondary" data-action="export-legacy">Baixar cópia do localStorage</button>
+        ${recovery.canUseCurrent ? '<button class="button secondary" data-action="use-current">Usar cópia do IndexedDB</button>' : ''}
+        ${recovery.canUseLegacy ? '<button class="button secondary" data-action="use-legacy">Usar cópia do localStorage</button>' : ''}
+        <button class="button primary" data-action="choose-file">Restaurar um backup</button>
+        <button class="button secondary" data-action="retry-storage">Tentar ler novamente</button>
+      </section>`;
+  }
+  const { replaceable, raw } = recovery;
   return `${header('Recuperação de dados', 'Os dados locais não puderam ser lidos.')}
     <section class="panel backup-card">
       <p role="alert">Os dados locais estão em modo de recuperação. As alterações estão bloqueadas.</p>
-      ${canDownload ? `<button class="button secondary" data-action="export-original">${icon('download', 17)}Baixar dados originais</button>` : ''}
+      ${typeof raw === 'string' ? `<button class="button secondary" data-action="export-original">${icon('download', 17)}Baixar dados originais</button>` : ''}
       <button class="button secondary" data-action="retry-storage">Tentar ler novamente</button>
       ${replaceable ? `<button class="button primary" data-action="choose-file">${icon('upload', 17)}Restaurar um backup</button>` : ''}
     </section>`;

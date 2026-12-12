@@ -5,7 +5,7 @@ import {
   overdue, progress, saveRecord, serialize, toggleSubtask, validate,
 } from '../src/model.js';
 import { demoState } from '../src/demo.js';
-import { createStorage, STORAGE_KEY, UnreadableSnapshot } from '../src/storage.js';
+import { createStorage, DivergentSnapshots, STORAGE_KEY, UnreadableSnapshot } from '../src/storage.js';
 import { dashboardView, itemMonths, roadmapMonths, searchResults } from '../src/views.js';
 
 const sample = () => demoState(new Date(2026, 11, 6, 12));
@@ -199,7 +199,7 @@ test('blocks ordinary writes on unreadable legacy state and preserves the exact 
   repository.update = update;
 
   await store.restore(importBackup(serialize(sample())));
-  assert.equal(legacy().getItem(STORAGE_KEY), null);
+  assert.equal(legacy().getItem(STORAGE_KEY), original);
   assert.deepEqual((await store.read()).state, sample());
 });
 
@@ -212,9 +212,10 @@ test('migrates readable legacy data on the first write without overriding a newe
   assert.equal(raw, serialize(sample()));
   raw = serialize({ ...sample(), theme: 'dark' });
   await assert.rejects(store.write(state), /outra aba/);
+  const original = raw;
   const updated = await store.read();
   await store.write(updated.state);
-  assert.equal(raw, null);
+  assert.equal(raw, original);
   assert.deepEqual((await store.read()).state, updated.state);
 });
 
@@ -261,4 +262,34 @@ test('keeps claims in imported activities as text and discards authority fields'
   const restored = importBackup(serialize(original)).state.activities[0];
   assert.equal(restored.text, claimedText);
   assert.deepEqual(Object.keys(restored).sort(), ['id', 'text', 'time', 'type']);
+});
+
+test('blocks ordinary writes and binds resolution to the two copies originally reviewed', async () => {
+  const repository = fakeRepository();
+  const current = serialize(validate({ ...sample(), theme: 'dark' }));
+  let legacyRaw = serialize(sample());
+  const legacy = () => ({ getItem: () => legacyRaw });
+  const store = createStorage(repository, legacy, sample);
+  await store.read();
+  await store.write(deserialize(current));
+  legacyRaw = serialize({ ...sample(), projects: [], tasks: [] });
+  let conflict;
+  await assert.rejects(store.read(), error => {
+    conflict = error;
+    return error instanceof DivergentSnapshots &&
+      error.currentRaw === current && error.legacyRaw === legacyRaw;
+  });
+  await assert.rejects(store.write(sample()), /modo de recuperação/);
+  await assert.rejects(store.restore(importBackup(current)), /modo de recuperação/);
+  const before = await repository.read();
+  legacyRaw = serialize({ ...sample(), theme: 'dark', projects: [], tasks: [] });
+  await assert.rejects(store.resolve(conflict, 'current'), /outra aba/);
+  assert.deepEqual(await repository.read(), before);
+  await assert.rejects(store.read(), error => {
+    conflict = error;
+    return error instanceof DivergentSnapshots;
+  });
+  await store.resolve(conflict, 'legacy');
+  assert.equal((await repository.read()).raw, legacyRaw);
+  assert.deepEqual((await store.read()).state, deserialize(legacyRaw));
 });

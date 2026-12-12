@@ -33,4 +33,25 @@ O commit auditado foi `c0d9715c44f63050e09d6770e71df9930e44ceeb`. Os identificad
 - Foram preservados os 14 objetivos originais no Node e os 5 fluxos originais no navegador. Os testes de armazenamento foram adaptados à API assíncrona. O teste de edição aguarda a confirmação da interface antes de recarregar e continua verificando a persistência. A verificação da importação passou a conferir o histórico integral e o registro separado.
 - `git diff --check` e `git fsck --full` passaram. A revisão de mudanças manteve o formato de backup v1, o escape do conteúdo importado e a política de segurança do servidor.
 
-A verificação independente de eficácia permanece pendente.
+## NC-008 — Divergência entre versões durante a migração
+
+**Criticidade alta.** A [auditoria final](https://github.com/guifsantos41-prog/codex-lab/pull/1#issuecomment-7661987320) confirmou que uma aba antiga podia informar “Projeto salvo” para uma gravação que ficava ausente da interface e do backup novos. A engenharia reproduziu o cenário com `c0d9715` e `a20e78a` em abas reais do mesmo perfil e da mesma origem. Com a transação nativa retida entre o sucesso do `put` e `oncomplete`, a aba antiga gravou em `localStorage`. O commit do IndexedDB manteve o snapshot anterior, e os dois backups divergiram sem aviso após recarga e reabertura.
+
+**Causa e solução.** IndexedDB e localStorage não compartilham a transação. O código anterior comparava e depois tentava remover a chave legada, e dava precedência absoluta ao IndexedDB depois da migração. O adaptador agora conserva a chave legada e registra o conteúdo reconhecido junto da revisão e do snapshot IndexedDB. Compara novamente a chave no callback transacional antes do `put`. Depois do commit, na inicialização, em eventos de armazenamento e ao restaurar a página do cache de navegação, relê as duas origens. Uma cópia legada diferente da reconhecida e do snapshot aciona recuperação. Uma instalação já migrada que não tem referência reconhecida também entra em recuperação quando as duas cópias divergem.
+
+O modo seguro bloqueia alterações, oferece exportações separadas e exige confirmação para adotar uma cópia ou restaurar um backup revisado. A confirmação verifica a revisão IndexedDB e o conteúdo legado exibido. Cancelar preserva ambos. A migração e a recuperação não removem a chave legada, eliminando a tentativa de limpeza entre uma comparação e uma eventual escrita de outra aba. O formato do backup v1 permanece igual.
+
+**Evidências da engenharia.**
+
+- `test_migration_rejects_legacy_write_before_comparison` enfileira a transação atual, grava pela interface antiga antes da comparação e verifica conflito, ausência de migração parcial e migração bem-sucedida na nova tentativa.
+- `test_migration_detects_legacy_write_between_put_and_commit` mantém o `put` nativo pendente de commit durante uma escrita pela interface antiga. Compara as duas exportações byte a byte, cancela a recuperação, verifica ambas as origens após recarga e confirma a escolha do legado.
+- `test_migration_detects_later_legacy_edits_deletions_and_recreated_key` testa alterações independentes, edição de tarefa, exclusão em cascata, vínculo e histórico. Reabre em outra aba e compara as duas cópias, confirma a escolha do IndexedDB e verifica nova divergência após remoção e recriação externa da chave.
+- `test_migration_native_abort_and_retry_when_legacy_cleanup_is_denied` aborta após sucesso do `put` nativo e confirma que o legado fica intacto e o IndexedDB sem snapshot. A nova tentativa funciona com uma política que recusaria remoção da chave e verifica que a aplicação nunca pede essa remoção.
+- `test_recovery_for_previous_migration_without_legacy_fingerprint` recupera uma migração feita pelo formato anterior e confirma a restauração de um arquivo revisado que contém alterações de ambas as cópias.
+- A suíte preserva o teste com duas transações reais da versão atual e um único vencedor. O teste Node de recuperação também rejeita uma confirmação se o legado mudar desde a apresentação das cópias.
+
+**Resultado das suítes.** `npm test` passou em 21 testes e `python -B tests/browser_test.py -v` passou em 19 testes no Chromium, preservando os objetivos dos 34 testes anteriores. Os testes Node que verificavam a remoção da chave agora verificam sua preservação após a migração ou substituição explícita. A cobertura Node foi de 71,79% de linhas nos módulos medidos, sem incluir a cobertura de navegador.
+
+**Limitações e riscos residuais.** A aplicação antiga ainda pode gravar enquanto estiver aberta. Cada mudança não reconhecida reapresenta o modo seguro. A aplicação não controla exclusão, sobrescrita ou expiração feita fora da versão atual e não arquiva todas as versões sucessivas produzidas por um cliente antigo. Até a confirmação, preserva o snapshot IndexedDB e a chave legada disponível. O usuário deve guardar os dois arquivos antes de escolher ou reconciliar manualmente. O reconhecimento usa SHA-256 onde Web Crypto está disponível e armazena o conteúdo exato como referência quando a API de digest está indisponível. A cota e a retenção dependem do navegador. A validação usa Chromium e aborto antes do commit, sem simular queda de energia após a confirmação.
+
+A verificação independente de eficácia da correção da NC-008 permanece pendente.
