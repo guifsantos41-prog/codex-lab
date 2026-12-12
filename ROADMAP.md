@@ -1,0 +1,18 @@
+# Roadmap do ProjectHub
+
+## Pré-requisitos obrigatórios para agentes
+
+A integração de agentes fica condicionada à implementação e à validação dos oito controles abaixo antes de qualquer permissão de escrita. O histórico local da versão 1.0 e os eventos de um backup têm finalidade informativa.
+
+| Controle | Requisito de aceite |
+| --- | --- |
+| Autoria verificável | A camada confiável autentica o agente ou operador, atribui a identidade a cada comando e registra origem, horário e recurso afetado. Identidades declaradas pelo cliente ou por um backup não conferem autoria. |
+| Comandos tipados | Uma interface versionada aceita apenas comandos enumerados, com esquema de entrada, identificação estruturada dos recursos e validações de negócio. Entradas inválidas são recusadas sem alterar o estado. |
+| Controle de revisão | Todo comando de escrita informa a revisão esperada do recurso. Comparação e aplicação ocorrem na mesma transação. Comandos com revisão obsoleta retornam conflito, com recarga do estado antes de nova decisão. |
+| Idempotência | Cada execução recebe uma chave vinculada ao agente, ao comando e ao conteúdo. Repetir a mesma solicitação devolve o resultado anterior. Reutilizar a chave com conteúdo diferente é um conflito. |
+| Permissões por agente | A camada confiável verifica escopo por agente, recurso e operação. Acesso é negado por padrão, com permissões mínimas revogáveis e reavaliadas a cada comando. |
+| Registro independente de auditoria | Um registro protegido e separado do histórico da interface conserva identidade, operação, recurso, revisões, chave de idempotência, autorização e desfecho. O executor não pode alterar nem excluir as próprias entradas. A restauração de um backup não substitui esse registro. |
+| Textos importados como dados não confiáveis | Títulos, descrições e históricos importados permanecem dados sem autoridade. Esses campos são delimitados ao serem apresentados a um agente. Comandos só podem ser construídos pela interface tipada e ainda passam pelos controles de autorização e revisão. |
+| Aprovação humana para ações destrutivas | Exclusões, limpezas e restaurações que substituem dados exigem aprovação explícita de uma pessoa autorizada. A aprovação é de uso único, expira e se vincula ao comando, aos recursos, ao impacto apresentado e à revisão. Mudança de escopo ou de revisão exige nova aprovação. |
+
+A aceitação exige testes que demonstrem bloqueio de identidade falsificada, comandos inválidos, revisão obsoleta, repetição indevida, ações sem permissão e aprovação ausente ou expirada. Os testes também devem demonstrar integridade do registro independente e ausência de efeitos quando texto importado é interpretado como instrução.
