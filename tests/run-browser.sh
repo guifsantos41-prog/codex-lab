@@ -15,7 +15,7 @@ cleanup() {
   fi
   printf '\n--- Log do servidor ProjectHub ---\n'
   cat "$log"
-  rm -f "$log"
+  rm -f "$log" "${report:-}"
   exit "$status"
 }
 
@@ -47,4 +47,6 @@ if [[ "$ready" != true ]]; then
 fi
 
 printf 'Servidor disponível em %s\n' "$url"
-PROJECTHUB_URL="$url" python -B tests/browser_test.py -v
+report=$(mktemp)
+PROJECTHUB_URL="$url" python -B scripts/ci/run-chromium.py "$report"
+node scripts/ci/check-results.mjs chromium "$report"
