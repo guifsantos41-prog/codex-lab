@@ -16,3 +16,9 @@ A integração de agentes fica condicionada à implementação e à validação 
 | Aprovação humana para ações destrutivas | Exclusões, limpezas e restaurações que substituem dados exigem aprovação explícita de uma pessoa autorizada. A aprovação é de uso único, expira e se vincula ao comando, aos recursos, ao impacto apresentado e à revisão. Mudança de escopo ou de revisão exige nova aprovação. |
 
 A aceitação exige testes que demonstrem bloqueio de identidade falsificada, comandos inválidos, revisão obsoleta, repetição indevida, ações sem permissão e aprovação ausente ou expirada. Os testes também devem demonstrar integridade do registro independente e ausência de efeitos quando texto importado é interpretado como instrução.
+
+## ProjectHub 1.1A
+
+O [workflow CI](.github/workflows/ci.yml) executa os testes Node.js com cobertura, a verificação Git e a suíte Chromium em PRs para `main`, pushes em `main` e, após estar na branch padrão, por acionamento manual. Os dois jobs precisam passar antes da aprovação humana. Consulte no README o [procedimento de diagnóstico, os limites e a proteção sugerida para main](README.md#integração-contínua).
+
+A [NC-009](https://github.com/guifsantos41-prog/codex-lab/issues/2) segue aberta para tratamento posterior. Os requisitos da NC-006 continuam obrigatórios antes de qualquer escrita por agentes.

@@ -83,3 +83,29 @@ python -B tests/browser_test.py -v
 Se o Chromium estiver em outro caminho, informe `CHROMIUM_PATH`. Para validar outra instância, configure `PROJECTHUB_URL`. Os testes de migração carregam os arquivos antigos do commit `c0d9715c44f63050e09d6770e71df9930e44ceeb` em outra aba da mesma origem. Tenha esse commit disponível no clone Git usado pelos testes. A aplicação e a suíte do Node.js funcionam sem Playwright.
 
 Os fluxos de navegador cobrem cadastro, alteração e exclusão em cascata, subtarefas, Kanban por arrastar e teclado, roadmap, busca, exportação, rejeição de arquivo inválido, restauração, tema persistente, layout móvel, recuperação do snapshot, concorrência entre abas, UTF-8 inválido e restauração no limite de bytes e de histórico.
+
+### Integração contínua
+
+O workflow [CI](.github/workflows/ci.yml) roda nos pushes para `main` e nas Pull Requests que têm `main` como destino. Uma nova revisão cancela a execução anterior da mesma PR. Após o workflow estar na branch padrão, use **Actions → CI → Run workflow** para dispará-lo manualmente.
+
+Os dois jobs do CI executam em runners padrão `ubuntu-24.04`. **Node.js e integridade Git** verifica os objetos e o diff do Git e roda a suíte Node com cobertura. **Chromium e Playwright** inicia o servidor local, aguarda a resposta HTTP e executa a suíte de navegador com a revisão de Chromium selecionada pelo Playwright. O servidor é encerrado ao sair, inclusive se um teste falhar. Ambos obtêm o histórico completo, necessário para verificar os objetos e carregar a versão legada usada nos testes de migração.
+
+Na PR, abra **Checks** ou, no repositório, **Actions → CI** para consultar o resultado, a revisão testada, os logs de cada etapa e a cobertura Node. Uma revisão está apta à revisão humana quando **os dois jobs estiverem verdes**. Falha de teste, preparação, inicialização ou integridade deixa o job correspondente vermelho. Em falhas de navegador, abra a etapa **Iniciar servidor e executar testes no Chromium** para ver a saída da suíte e o log do servidor. A cobertura Node mede os módulos executados nessa suíte. O CI não mede cobertura de navegador.
+
+Para reproduzir a execução de testes em Linux com Node.js 24.22.3 e Python 3.12.14, use um ambiente virtual Python e execute a partir da raiz:
+
+```sh
+git fsck --full
+git diff --check origin/main HEAD
+npm test -- --experimental-test-coverage
+python -m pip install --no-cache-dir --only-binary=:all: -r tests/requirements-ci.txt
+python -m playwright install --with-deps --no-shell chromium
+export CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; playwright = sync_playwright().start(); print(playwright.chromium.executable_path); playwright.stop()')"
+bash tests/run-browser.sh
+```
+
+O script usa a porta 3000 em loopback por padrão. Configure `PORT` para uma porta livre se necessário. Em um Linux com os pacotes do navegador já instalados, o download do navegador pode ser feito sem `--with-deps`. O CI instala as dependências de sistema a partir da imagem do GitHub e dos repositórios Ubuntu. A imagem e esses pacotes podem mudar, mesmo com Node, Python, Playwright e as Actions fixados.
+
+**Consumo estimado:** cerca de **3 a 6 minutos de runner somados por revisão**, incluindo preparação e instalação, com limites de 5 e 12 minutos para os jobs. A duração real depende dos downloads e da fila. Runners hospedados padrão são gratuitos para este repositório público. O workflow não publica artefatos, não usa cache persistente e não faz deploy. Se a visibilidade do repositório ou o tipo de runner mudar, confira a franquia antes de executar. [Cobrança do GitHub Actions](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+
+**Proteção sugerida para `main`.** Depois de verificar uma execução real, um administrador pode configurar uma regra de proteção para `main` em **Settings → Branches**, exigir PR e aprovação humana e selecionar como verificações obrigatórias os dois checks acima, conforme os nomes mostrados pelo GitHub. A proteção de branches está disponível para repositórios públicos no GitHub Free. Se a opção não estiver disponível na conta, use os checks e a aprovação humana como critério manual. Nenhuma regra é instalada pelo workflow. [Branches protegidas](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
