@@ -86,8 +86,25 @@ As regressões cobrem 21 arquivos vazios, 20 casos reais acompanhados de arquivo
 
 ### NC-011 e NC-012
 
-A NC-011 é uma ação administrativa posterior. O [README](README.md#integração-contínua) descreve como exigir os dois checks e aprovação humana depois da verificação independente. Nenhuma regra foi aplicada nesta entrega.
+A NC-011 passou para a [Issue #4](https://github.com/guifsantos41-prog/codex-lab/issues/4). A proposta e a verificação do estado atual estão registradas na seção 1.1B.
 
 Na NC-012, a chave por commit foi avaliada e adiada. Separar cada SHA permitiria mais execuções de pushes em rajada. A coalescência de pushes pendentes e o cancelamento de revisões obsoletas de PR foram mantidos conforme o [roadmap](ROADMAP.md#endurecimento-do-ci).
 
 A [NC-009](https://github.com/guifsantos41-prog/codex-lab/issues/2) permanece fora do escopo. Os oito requisitos da NC-006 continuam obrigatórios antes de conceder escrita a agentes.
+
+## ProjectHub 1.1B — Governança e NC-011
+
+Base conferida em `main` no SHA `b8313bb255127ea8ed345c671615313f34591544`. A consulta ao GitHub foi feita apenas para inventário. Os resultados registram a configuração observável durante a entrega.
+
+| Verificação | Evidência |
+| --- | --- |
+| Visibilidade e titularidade | O repositório está público, pertence a uma conta pessoal e tem `main` como branch padrão. A listagem de colaboradores diretos retornou apenas o titular, com papel `admin`. Os metadados retornaram capacidade administrativa para a sessão da integração. |
+| Proteção | A consulta a `branches/main` retornou `protected: false`. As consultas a `rules/branches/main` e `rulesets?includes_parents=true` retornaram listas vazias. |
+| Limites da consulta | Os endpoints detalhados de proteção clássica, permissões de Actions e padrões de workflow retornaram `HTTP 403 — Resource not accessible by integration`. A API de conta não informou o plano efetivo. O fundador deve confirmar a disponibilidade na interface antes de aplicar. |
+| Checks observados | Os checks **Node.js e integridade Git** e **Chromium e Playwright** constam como `success`, emitidos por `github-actions` no [run de main](https://github.com/guifsantos41-prog/codex-lab/actions/runs/50034572041) do SHA de base. O YAML usa `contents: read`. |
+
+**Validação local.** Passaram os 21 testes Node, 19 Chromium e dez testes da política de CI. O Chromium local foi o do sistema com Playwright 1.62.0. Os arquivos das suítes e o workflow preservam o conteúdo da base. Os checks da PR de entrega devem ser registrados na conversa da PR com os links para os logs e o SHA.
+
+**Estado da NC-011.** Aberta. O [plano administrativo](docs/governance.md#aplicação-e-teste-administrativo-da-nc-011) separa o ensaio em branch descartável da prova dos checks na PR descartável para `main`, com procedimento de reversão da configuração. O parecer técnico, o registro humano ligado ao SHA e a integração são atos distintos. A configuração e o teste de bloqueio efetivo dependem de autorização específica do fundador.
+
+Os oito controles da NC-006 continuam no [roadmap](ROADMAP.md#pré-requisitos-obrigatórios-para-agentes). A NC-009 segue na [Issue #2](https://github.com/guifsantos41-prog/codex-lab/issues/2), e a NC-012 permanece como risco residual.

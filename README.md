@@ -113,11 +113,8 @@ O script usa a porta 3000 em loopback por padrão. Configure `PORT` para uma por
 
 **Consumo estimado:** cerca de **3 a 6 minutos de runner somados por revisão**, incluindo preparação e instalação, com limites de 5 e 12 minutos para os jobs. A duração real depende dos downloads e da fila. Runners hospedados padrão são gratuitos para este repositório público. O workflow não publica artefatos, não usa cache persistente e não faz deploy. Se a visibilidade do repositório ou o tipo de runner mudar, confira a franquia antes de executar. [Cobrança do GitHub Actions](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
 
-**Proteção de `main` após a verificação independente (NC-011).** Um administrador deve confirmar a disponibilidade dos controles para a visibilidade e o plano vigentes e então aplicar este procedimento:
+### Governança e liberação
 
-1. Em **Settings → Branches**, crie ou edite uma regra de proteção para o padrão exato `main`.
-2. Exija uma Pull Request antes de integrar, com aprovação humana, e habilite **Require status checks to pass before merging**.
-3. Escolha os checks **Node.js e integridade Git** e **Chromium e Playwright**, conforme aparecem na execução verificada. Selecione GitHub Actions como origem dos checks quando essa opção estiver disponível.
-4. Confira com uma PR de teste que a integração fica bloqueada enquanto um dos checks estiver pendente ou falhar. Se o plano não oferecer a proteção, mantenha a verificação e a aprovação humana como procedimento manual.
+A entrega começa em uma branch autorizada e segue por PR para `main`. O desenvolvimento registra escopo, SHA, testes, riscos e reversão no [template de PR](.github/pull_request_template.md). A qualidade emite o parecer em sessão independente. O fundador registra a autorização vinculada ao SHA auditado e é o responsável pela integração. Os papéis e limites de atuação estão em [AGENTS.md](AGENTS.md).
 
-A proteção de branches está disponível para repositórios públicos no GitHub Free. A regra depende de decisão e configuração humanas. [Branches protegidas](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+A NC-011 acompanha a proposta de PR e checks obrigatórios, proteção contra force-push e exclusão e autorização humana para o fundador único. O [manual de governança](docs/governance.md) descreve a verificação dos checks, o registro da decisão, os limites do GitHub, o plano administrativo de proteção, os ensaios e o procedimento de reversão. Em incidentes, use o [fluxo de contenção e reversão](docs/governance.md#incidentes-e-reversão-de-código-ou-dados).

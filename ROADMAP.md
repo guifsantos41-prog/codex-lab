@@ -19,12 +19,16 @@ A aceitação exige testes que demonstrem bloqueio de identidade falsificada, co
 
 ## ProjectHub 1.1A
 
-O [workflow CI](.github/workflows/ci.yml) executa os testes Node.js com cobertura, a verificação Git e a suíte Chromium em PRs para `main`, pushes em `main` e, após estar na branch padrão, por acionamento manual. Os dois jobs precisam passar antes da aprovação humana. Consulte no README o [procedimento de diagnóstico, os limites e a proteção sugerida para main](README.md#integração-contínua).
+O [workflow CI](.github/workflows/ci.yml) executa os testes Node.js com cobertura, a verificação Git e a suíte Chromium em PRs para `main`, pushes em `main` e, após estar na branch padrão, por acionamento manual. Os dois jobs precisam passar antes da aprovação humana. Consulte no README o [procedimento de diagnóstico e os limites do CI](README.md#integração-contínua).
 
 A [NC-009](https://github.com/guifsantos41-prog/codex-lab/issues/2) segue aberta para tratamento posterior. Os requisitos da NC-006 continuam obrigatórios antes de qualquer escrita por agentes.
 
 ### Endurecimento do CI
 
 - **NC-010.** Validar resultados estruturados e exigir pelo menos 21 casos Node e 19 Chromium aprovados. Os eventos individuais do Node devem confirmar o resumo, excluir arquivos sem casos do mínimo e rejeitar agrupamentos ignorados, cancelados ou marcados como `todo`. As regressões também cobrem agrupamentos legítimos. Alterações dos mínimos exigem revisão explícita do inventário de testes.
-- **NC-011.** Depois da verificação independente, um administrador pode aplicar o [procedimento no README](README.md#integração-contínua) para exigir os dois checks e revisão humana em `main`.
+- **NC-011.** Acompanhar a governança e a aplicação de proteção de `main` na [Issue #4](https://github.com/guifsantos41-prog/codex-lab/issues/4).
 - **NC-012.** A chave de concorrência permanece por evento e ref nos pushes, e por PR para cancelamento de revisões obsoletas. Uma chave por SHA preservaria os pushes intermediários, mas permitiria executar todos os commits de uma rajada em paralelo, consumindo mais minutos e runners. A fila atual preserva a execução ativa e pode substituir um push pendente pelo mais recente. Se for necessário ter evidência de CI para cada SHA de `main`, reavalie com dados de frequência e consumo antes de mudar a política. [Concorrência do GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+
+## ProjectHub 1.1B
+
+O [manual de governança](docs/governance.md) define a divisão entre desenvolvimento, qualidade e fundador, as evidências de liberação e o tratamento de incidentes e reversões. Esta etapa entrega o procedimento e o plano administrativo. A NC-011 fica aberta até que o fundador autorize a configuração e haja evidência de bloqueio efetivo em `main`. A NC-012 segue como risco residual da fila de pushes.
