@@ -62,7 +62,7 @@ A verificação independente de eficácia da correção da NC-008 permanece pend
 
 A [auditoria da PR #3](https://github.com/guifsantos41-prog/codex-lab/pull/3#issuecomment-7662704769) mostrou que um runner pode sair com código zero sem aprovar nenhum teste. Nos dois jobs, o código de saída da suíte continua sendo respeitado. Se a suíte retorna sucesso, o CI ainda exige aprovação da validação de resultados.
 
-O reporter Node coleta o plano e o resumo globais do runner depois de consumir o fluxo de eventos. O runner Python compara o número de casos carregados com os casos executados e registra sucessos usando `unittest.TestResult`. Cada comando cria um relatório temporário para aquela execução e o remove ao terminar. O validador exige **21 aprovações Node** e **19 aprovações Chromium**, além de identificação correta da suíte, contagens consistentes e ausência de falhas, cancelamentos, interrupções, casos ignorados e `todo`. Falhas esperadas ou sucessos inesperados do `unittest` também bloqueiam a aprovação. A cobertura permanece nos logs do Node.
+O reporter Node coleta o plano e o resumo globais, além dos eventos finais de aprovação ou falha. O validador confronta os totais dos eventos com o resumo, distingue casos reais dos resultados sintéticos de arquivos e inspeciona as diretivas de cada suíte agrupada. O runner Python compara o número de casos carregados com os casos executados e registra sucessos usando `unittest.TestResult`. Cada comando cria um relatório temporário para aquela execução e o remove ao terminar. O validador exige **21 aprovações Node** e **19 aprovações Chromium**, além de identificação correta da suíte, contagens consistentes e ausência de falhas, cancelamentos, interrupções, casos ignorados e `todo`. Falhas esperadas ou sucessos inesperados do `unittest` também bloqueiam a aprovação. A cobertura permanece nos logs do Node.
 
 | Cenário | Evidência automatizada e resultado esperado |
 | --- | --- |
@@ -72,9 +72,17 @@ O reporter Node coleta o plano e o resumo globais do runner depois de consumir o
 | Falha real de teste | Testes sintéticos falham sob os dois runners. Os comandos conservam o código 1 do runner e o diagnóstico original. |
 | Resultado ausente ou malformado | A interface de linha de comando recusa arquivo inexistente, vazio, JSON quebrado, estrutura incompleta, identificação errada ou contagens inválidas. |
 | Falha de inicialização | Uma porta ocupada que já responde por HTTP produz erro `EADDRINUSE`. O comando termina antes de chamar a suíte. |
-| Aprovação legítima | Fixtures aprovadas no piso e execução das duas suítes reais. Os sete testes de política são executados separadamente e ficam fora das contagens do produto. |
+| Aprovação legítima | Fixtures aprovadas no piso e execução das duas suítes reais. Os dez testes de política são executados separadamente e ficam fora das contagens do produto. |
 
 As verificações de política não alteram os casos do aplicativo. Node usa o inventário descoberto pelo runner completo e Chromium carrega a suíte sem filtro. As contagens são um piso revisado para cada suíte. Elas não provam, por identidade, que um caso removido foi reposto por outro que cobre o mesmo objetivo. A revisão do inventário continua exigida para alterações dos mínimos. A verificação independente desta entrega está pendente.
+
+#### Correção residual verificada pela engenharia
+
+O [relatório independente](https://github.com/guifsantos41-prog/codex-lab/pull/3#issuecomment-7802827761) identificou dois falsos verdes. Reproduzi ambos no Node 24.22.3. No commit anterior, 21 arquivos sem declarações de teste atingiam o mínimo. Uma suíte agrupada ignorada ao lado de 21 casos reais também passava, com `skipped: 0` no resumo.
+
+O comando agora fixa o isolamento por processo. Nesse modo, os eventos de casos e suítes informam o arquivo de entrada. Um resultado sintético de arquivo só é reconhecido quando nome e caminho coincidem, na raiz e na posição inicial, sem arquivo de entrada próprio. Esses resultados explicam a diferença no resumo e ficam fora do mínimo de aprovações. Os eventos individuais de falha, `skip` ou `todo` bloqueiam o resultado, inclusive para agrupamentos. O código nativo de uma suíte cancelada continua sendo propagado.
+
+As regressões cobrem 21 arquivos vazios, 20 casos reais acompanhados de arquivos vazios, um caso real com o nome do próprio arquivo, agrupamentos aninhados legítimos, grupos ignorados, cancelados e `todo`, e eventos ausentes, inválidos ou divergentes. Os sete testes anteriores da política e as duas suítes de produto continuam executados. Uma atualização do Node precisa manter as regressões verdes, pois a identificação dos eventos é verificada contra o runner fixado no workflow.
 
 ### NC-011 e NC-012
 

@@ -25,6 +25,6 @@ A [NC-009](https://github.com/guifsantos41-prog/codex-lab/issues/2) segue aberta
 
 ### Endurecimento do CI
 
-- **NC-010.** Validar resultados estruturados e exigir pelo menos 21 testes Node e 19 Chromium aprovados, com regressões da política. Alterações dos mínimos exigem revisão explícita do inventário de testes.
+- **NC-010.** Validar resultados estruturados e exigir pelo menos 21 casos Node e 19 Chromium aprovados. Os eventos individuais do Node devem confirmar o resumo, excluir arquivos sem casos do mínimo e rejeitar agrupamentos ignorados, cancelados ou marcados como `todo`. As regressões também cobrem agrupamentos legítimos. Alterações dos mínimos exigem revisão explícita do inventário de testes.
 - **NC-011.** Depois da verificação independente, um administrador pode aplicar o [procedimento no README](README.md#integração-contínua) para exigir os dois checks e revisão humana em `main`.
 - **NC-012.** A chave de concorrência permanece por evento e ref nos pushes, e por PR para cancelamento de revisões obsoletas. Uma chave por SHA preservaria os pushes intermediários, mas permitiria executar todos os commits de uma rajada em paralelo, consumindo mais minutos e runners. A fila atual preserva a execução ativa e pode substituir um push pendente pelo mais recente. Se for necessário ter evidência de CI para cada SHA de `main`, reavalie com dados de frequência e consumo antes de mudar a política. [Concorrência do GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)

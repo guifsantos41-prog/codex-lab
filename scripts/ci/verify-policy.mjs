@@ -35,8 +35,16 @@ function check(t, suite, result, status, message) {
   assert.match(checked.output, message);
 }
 
+function nodeOutcome(name, overrides = {}) {
+  return {
+    name, file: '/fixture.test.js', entryFile: '/fixture.test.js', nesting: 0,
+    kind: 'test', passed: true, skipped: false, todo: false, ...overrides,
+  };
+}
+
 const node = {
   suite: 'node', plan: 21,
+  outcomes: Array.from({ length: 21 }, (_, i) => nodeOutcome(`caso ${i}`)),
   summary: { success: true, counts: {
     tests: 21, topLevel: 21, suites: 0, passed: 21, failed: 0, cancelled: 0, skipped: 0, todo: 0,
   } },
@@ -113,6 +121,63 @@ test('comando Node preserva falhas reais e rejeita suítes vazias, ignoradas, pa
     assert.match(result.output, message);
     if (extra.includes('falha real')) assert.doesNotMatch(result.output, /Resultado de testes rejeitado/);
   }
+});
+
+test('arquivos sem casos não contam para o mínimo do Node', t => {
+  const cwd = fixtures(t);
+  for (let i = 0; i < 21; i++) {
+    writeFileSync(join(cwd, 'tests', `empty-${i}.test.js`), '// arquivo sem casos\n');
+  }
+  const empty = run('bash', ['tests/run-node.sh'], cwd);
+  assert.equal(empty.status, 1, empty.output);
+  assert.match(empty.output, /aprovados insuficientes: 0, mínimo 21/);
+
+  const file = join(cwd, 'tests', 'real.test.js');
+  const real = `import test from 'node:test';
+    for (let i = 0; i < 20; i++) test('caso ' + i, () => {});\n`;
+  writeFileSync(file, real);
+  const mixed = run('bash', ['tests/run-node.sh'], cwd);
+  assert.equal(mixed.status, 1, mixed.output);
+  assert.match(mixed.output, /aprovados insuficientes: 20, mínimo 21/);
+  // A real test may use the same name as its own file.
+  writeFileSync(file, real + 'test(import.meta.filename, () => {});\n');
+  const complete = run('bash', ['tests/run-node.sh'], cwd);
+  assert.equal(complete.status, 0, complete.output);
+  assert.match(complete.output, /Resultado validado \(node\): 21/);
+});
+
+test('suítes agrupadas legítimas contam os casos, e skip, todo ou cancelamento bloqueiam', t => {
+  const cwd = fixtures(t);
+  const file = join(cwd, 'tests', 'group.test.js');
+  const legitimate = `import { describe, it } from 'node:test';
+    describe('grupo externo', () => {
+      describe('grupo interno', () => {
+        for (let i = 0; i < 21; i++) it('caso ' + i, () => {});
+      });
+    });\n`;
+  for (const [extra, status, message] of [
+    ['', 0, /Resultado validado \(node\): 21/],
+    ["describe.skip('grupo ignorado', () => it('filho', () => {}));", 1, /evento: grupo ignorado/],
+    ["describe.todo('grupo todo', () => {});", 1, /evento: grupo todo/],
+    ["describe('grupo cancelado', { signal: AbortSignal.abort() }, () => it('filho', () => {}));", 1, /grupo cancelado/],
+  ]) {
+    writeFileSync(file, legitimate + extra);
+    const result = run('bash', ['tests/run-node.sh'], cwd);
+    assert.equal(result.status, status, result.output);
+    assert.match(result.output, message);
+    if (extra.includes('AbortSignal')) assert.doesNotMatch(result.output, /Resultado de testes rejeitado/);
+  }
+});
+
+test('rejeita falta ou divergência dos eventos e falha de suíte mesmo com resumo verde', t => {
+  check(t, 'node', { ...node, outcomes: undefined }, 1, /eventos individuais Node ausentes/);
+  check(t, 'node', { ...node, outcomes: node.outcomes.slice(1) }, 1, /divergentes do resumo global/);
+  check(t, 'node', { ...node, outcomes: [null, ...node.outcomes.slice(1)] }, 1, /evento individual Node inválido/);
+  const counts = { ...node.summary.counts, suites: 1, topLevel: 22 };
+  const failed = nodeOutcome('grupo cancelado', { kind: 'suite', passed: false });
+  check(t, 'node', {
+    ...node, plan: 22, summary: { success: true, counts }, outcomes: [...node.outcomes, failed],
+  }, 1, /evento: grupo cancelado/);
 });
 
 async function localPort() {

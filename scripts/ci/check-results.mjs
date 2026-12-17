@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 // Changes to these minimums require an explicit review of the suite inventory.
 const minimums = { node: 21, chromium: 19 };
@@ -10,7 +11,42 @@ function checkCounts(counts, fields) {
   }
 }
 
-function checkNode({ plan, summary }) {
+function checkNodeOutcomes(outcomes, counts) {
+  if (!Array.isArray(outcomes)) throw new Error('eventos individuais Node ausentes');
+  let cases = 0;
+  let suites = 0;
+  let files = 0;
+  let topLevel = 0;
+  for (const outcome of outcomes) {
+    if (!outcome || !isCount(outcome.nesting) || typeof outcome.name !== 'string' ||
+        typeof outcome.file !== 'string' || !outcome.file ||
+        !['test', 'suite'].includes(outcome.kind) ||
+        ![outcome.passed, outcome.skipped, outcome.todo].every(value => typeof value === 'boolean')) {
+      throw new Error('evento individual Node inválido');
+    }
+    if (!outcome.passed || outcome.skipped || outcome.todo) {
+      throw new Error(`Node registrou falha, cancelamento, skip ou todo no evento: ${outcome.name}`);
+    }
+    if (outcome.nesting === 0) topLevel++;
+    if (typeof outcome.entryFile === 'string' && outcome.entryFile) {
+      if (outcome.kind === 'suite') suites++;
+      else cases++;
+    } else {
+      // With process isolation, only the runner's file wrapper lacks entryFile.
+      if (outcome.entryFile !== undefined || outcome.kind !== 'test' || outcome.nesting !== 0 ||
+          resolve(outcome.name) !== resolve(outcome.file) || outcome.line !== 1 || outcome.column !== 1) {
+        throw new Error('evento Node sem arquivo de entrada ou wrapper reconhecível');
+      }
+      files++;
+    }
+  }
+  if (cases + files !== counts.passed || suites !== counts.suites || topLevel !== counts.topLevel) {
+    throw new Error('eventos individuais Node divergentes do resumo global');
+  }
+  return cases;
+}
+
+function checkNode({ plan, summary, outcomes }) {
   const counts = summary?.counts;
   checkCounts(counts, ['tests', 'topLevel', 'suites', 'passed', 'failed', 'cancelled', 'skipped', 'todo']);
   if (!isCount(plan) || plan !== counts.topLevel || plan === 0 || plan > counts.tests + counts.suites ||
@@ -20,7 +56,7 @@ function checkNode({ plan, summary }) {
   if (summary.success !== true || counts.failed || counts.cancelled || counts.skipped || counts.todo) {
     throw new Error('Node registrou falhas, cancelamentos, testes ignorados ou todo');
   }
-  return counts.passed;
+  return checkNodeOutcomes(outcomes, counts);
 }
 
 function checkChromium(report) {
