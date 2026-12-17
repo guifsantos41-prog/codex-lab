@@ -55,3 +55,39 @@ O modo seguro bloqueia alterações, oferece exportações separadas e exige con
 **Limitações e riscos residuais.** A aplicação antiga ainda pode gravar enquanto estiver aberta. Cada mudança não reconhecida reapresenta o modo seguro. A aplicação não controla exclusão, sobrescrita ou expiração feita fora da versão atual e não arquiva todas as versões sucessivas produzidas por um cliente antigo. Até a confirmação, preserva o snapshot IndexedDB e a chave legada disponível. O usuário deve guardar os dois arquivos antes de escolher ou reconciliar manualmente. O reconhecimento usa SHA-256 onde Web Crypto está disponível e armazena o conteúdo exato como referência quando a API de digest está indisponível. A cota e a retenção dependem do navegador. A validação usa Chromium e aborto antes do commit, sem simular queda de energia após a confirmação.
 
 A verificação independente de eficácia da correção da NC-008 permanece pendente.
+
+## ProjectHub 1.1A — Endurecimento da integração contínua
+
+### NC-010 — Execução efetiva das suítes
+
+A [auditoria da PR #3](https://github.com/guifsantos41-prog/codex-lab/pull/3#issuecomment-7662704769) mostrou que um runner pode sair com código zero sem aprovar nenhum teste. Nos dois jobs, o código de saída da suíte continua sendo respeitado. Se a suíte retorna sucesso, o CI ainda exige aprovação da validação de resultados.
+
+O reporter Node coleta o plano e o resumo globais, além dos eventos finais de aprovação ou falha. O validador confronta os totais dos eventos com o resumo, distingue casos reais dos resultados sintéticos de arquivos e inspeciona as diretivas de cada suíte agrupada. O runner Python compara o número de casos carregados com os casos executados e registra sucessos usando `unittest.TestResult`. Cada comando cria um relatório temporário para aquela execução e o remove ao terminar. O validador exige **21 aprovações Node** e **19 aprovações Chromium**, além de identificação correta da suíte, contagens consistentes e ausência de falhas, cancelamentos, interrupções, casos ignorados e `todo`. Falhas esperadas ou sucessos inesperados do `unittest` também bloqueiam a aprovação. A cobertura permanece nos logs do Node.
+
+| Cenário | Evidência automatizada e resultado esperado |
+| --- | --- |
+| Suíte vazia | Comandos completos em fixtures isoladas. O Node passa pelo runner e recebe código 1 da política. O Chromium conserva o código nativo do `unittest` quando ele recusa zero testes. |
+| Todos ignorados ou parte ignorada | Os comandos completos rejeitam tanto todos os casos ignorados como uma suíte com o mínimo de aprovações mais um caso ignorado. Um `todo` adicional no Node também bloqueia. |
+| Resultado incompleto e mínimo insuficiente | A validação recusa planos ou totais divergentes, inclusive quando o contador de aprovados alcança o mínimo. Os comandos retêm a falha com apenas 20 testes Node ou 18 Chromium aprovados. |
+| Falha real de teste | Testes sintéticos falham sob os dois runners. Os comandos conservam o código 1 do runner e o diagnóstico original. |
+| Resultado ausente ou malformado | A interface de linha de comando recusa arquivo inexistente, vazio, JSON quebrado, estrutura incompleta, identificação errada ou contagens inválidas. |
+| Falha de inicialização | Uma porta ocupada que já responde por HTTP produz erro `EADDRINUSE`. O comando termina antes de chamar a suíte. |
+| Aprovação legítima | Fixtures aprovadas no piso e execução das duas suítes reais. Os dez testes de política são executados separadamente e ficam fora das contagens do produto. |
+
+As verificações de política não alteram os casos do aplicativo. Node usa o inventário descoberto pelo runner completo e Chromium carrega a suíte sem filtro. As contagens são um piso revisado para cada suíte. Elas não provam, por identidade, que um caso removido foi reposto por outro que cobre o mesmo objetivo. A revisão do inventário continua exigida para alterações dos mínimos. A verificação independente desta entrega está pendente.
+
+#### Correção residual verificada pela engenharia
+
+O [relatório independente](https://github.com/guifsantos41-prog/codex-lab/pull/3#issuecomment-7802827761) identificou dois falsos verdes. Reproduzi ambos no Node 24.22.3. No commit anterior, 21 arquivos sem declarações de teste atingiam o mínimo. Uma suíte agrupada ignorada ao lado de 21 casos reais também passava, com `skipped: 0` no resumo.
+
+O comando agora fixa o isolamento por processo. Nesse modo, os eventos de casos e suítes informam o arquivo de entrada. Um resultado sintético de arquivo só é reconhecido quando nome e caminho coincidem, na raiz e na posição inicial, sem arquivo de entrada próprio. Esses resultados explicam a diferença no resumo e ficam fora do mínimo de aprovações. Os eventos individuais de falha, `skip` ou `todo` bloqueiam o resultado, inclusive para agrupamentos. O código nativo de uma suíte cancelada continua sendo propagado.
+
+As regressões cobrem 21 arquivos vazios, 20 casos reais acompanhados de arquivos vazios, um caso real com o nome do próprio arquivo, agrupamentos aninhados legítimos, grupos ignorados, cancelados e `todo`, e eventos ausentes, inválidos ou divergentes. Os sete testes anteriores da política e as duas suítes de produto continuam executados. Uma atualização do Node precisa manter as regressões verdes, pois a identificação dos eventos é verificada contra o runner fixado no workflow.
+
+### NC-011 e NC-012
+
+A NC-011 é uma ação administrativa posterior. O [README](README.md#integração-contínua) descreve como exigir os dois checks e aprovação humana depois da verificação independente. Nenhuma regra foi aplicada nesta entrega.
+
+Na NC-012, a chave por commit foi avaliada e adiada. Separar cada SHA permitiria mais execuções de pushes em rajada. A coalescência de pushes pendentes e o cancelamento de revisões obsoletas de PR foram mantidos conforme o [roadmap](ROADMAP.md#endurecimento-do-ci).
+
+A [NC-009](https://github.com/guifsantos41-prog/codex-lab/issues/2) permanece fora do escopo. Os oito requisitos da NC-006 continuam obrigatórios antes de conceder escrita a agentes.

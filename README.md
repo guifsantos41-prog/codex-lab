@@ -83,3 +83,41 @@ python -B tests/browser_test.py -v
 Se o Chromium estiver em outro caminho, informe `CHROMIUM_PATH`. Para validar outra instância, configure `PROJECTHUB_URL`. Os testes de migração carregam os arquivos antigos do commit `c0d9715c44f63050e09d6770e71df9930e44ceeb` em outra aba da mesma origem. Tenha esse commit disponível no clone Git usado pelos testes. A aplicação e a suíte do Node.js funcionam sem Playwright.
 
 Os fluxos de navegador cobrem cadastro, alteração e exclusão em cascata, subtarefas, Kanban por arrastar e teclado, roadmap, busca, exportação, rejeição de arquivo inválido, restauração, tema persistente, layout móvel, recuperação do snapshot, concorrência entre abas, UTF-8 inválido e restauração no limite de bytes e de histórico.
+
+### Integração contínua
+
+O workflow [CI](.github/workflows/ci.yml) roda nos pushes para `main` e nas Pull Requests que têm `main` como destino. Uma nova revisão cancela a execução anterior da mesma PR. Após o workflow estar na branch padrão, use **Actions → CI → Run workflow** para dispará-lo manualmente.
+
+Os dois jobs do CI executam em runners padrão `ubuntu-24.04`. **Node.js e integridade Git** verifica os objetos e o diff do Git e roda a suíte Node com cobertura. **Chromium e Playwright** testa a política de resultados das duas suítes, inicia o servidor local, aguarda a resposta HTTP e executa a suíte de navegador com a revisão de Chromium selecionada pelo Playwright. O servidor é encerrado ao sair, inclusive se um teste falhar. Ambos obtêm o histórico completo, necessário para verificar os objetos e carregar a versão legada usada nos testes de migração.
+
+Na PR, abra **Checks** ou, no repositório, **Actions → CI** para consultar o resultado, a revisão testada, os logs de cada etapa e a cobertura Node. Uma revisão está apta à revisão humana quando **os dois jobs estiverem verdes**. Falha de teste, preparação, inicialização ou integridade deixa o job correspondente vermelho. Em falhas de navegador, abra a etapa **Iniciar servidor e executar testes no Chromium** para ver a saída da suíte e o log do servidor. A cobertura Node mede os módulos executados nessa suíte. O CI não mede cobertura de navegador.
+
+Os checks exigem pelo menos **21 testes Node** e **19 testes Chromium efetivamente aprovados**. Depois do código de saída da suíte, o CI verifica as contagens estruturadas do runner Node e do `unittest`, incluindo a indicação de conclusão e a consistência do plano e dos resultados. No Node, os eventos individuais de casos e suítes também precisam coincidir com o resumo. Só casos aprovados contam para o mínimo. Arquivos sem casos não contam, e uma suíte agrupada ignorada, cancelada ou marcada como `todo` bloqueia o CI. Suíte vazia, cancelamento, caso ignorado ou `todo`, resultado ausente ou inválido e execução incompleta falham. Os testes da política usam fixtures isoladas e ficam fora das contagens das duas suítes do produto.
+
+Para alterar os mínimos, apresente na PR o inventário anterior e o novo de cada suíte, o motivo da alteração e a evidência de que os objetivos continuam cobertos. Atualize as constantes em [scripts/ci/check-results.mjs](scripts/ci/check-results.mjs) e os testes da política na mesma PR, com revisão explícita do novo mínimo. Atualize o piso ao acrescentar casos que devam se tornar obrigatórios. Trate uma redução como mudança de política sujeita à revisão, inclusive se houve substituição de casos por outros mais abrangentes.
+
+Para reproduzir a execução de testes em Linux com Node.js 24.22.3 e Python 3.12.14, use um ambiente virtual Python e execute a partir da raiz:
+
+```sh
+git fsck --full
+git diff --check origin/main HEAD
+node --test scripts/ci/verify-policy.mjs
+bash tests/run-node.sh
+python -m pip install --no-cache-dir --only-binary=:all: -r tests/requirements-ci.txt
+python -m playwright install --with-deps --no-shell chromium
+export CHROMIUM_PATH="$(python -c 'from playwright.sync_api import sync_playwright; playwright = sync_playwright().start(); print(playwright.chromium.executable_path); playwright.stop()')"
+bash tests/run-browser.sh
+```
+
+O script usa a porta 3000 em loopback por padrão. Configure `PORT` para uma porta livre se necessário. Em um Linux com os pacotes do navegador já instalados, o download do navegador pode ser feito sem `--with-deps`. O CI instala as dependências de sistema a partir da imagem do GitHub e dos repositórios Ubuntu. A imagem e esses pacotes podem mudar, mesmo com Node, Python, Playwright e as Actions fixados.
+
+**Consumo estimado:** cerca de **3 a 6 minutos de runner somados por revisão**, incluindo preparação e instalação, com limites de 5 e 12 minutos para os jobs. A duração real depende dos downloads e da fila. Runners hospedados padrão são gratuitos para este repositório público. O workflow não publica artefatos, não usa cache persistente e não faz deploy. Se a visibilidade do repositório ou o tipo de runner mudar, confira a franquia antes de executar. [Cobrança do GitHub Actions](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+
+**Proteção de `main` após a verificação independente (NC-011).** Um administrador deve confirmar a disponibilidade dos controles para a visibilidade e o plano vigentes e então aplicar este procedimento:
+
+1. Em **Settings → Branches**, crie ou edite uma regra de proteção para o padrão exato `main`.
+2. Exija uma Pull Request antes de integrar, com aprovação humana, e habilite **Require status checks to pass before merging**.
+3. Escolha os checks **Node.js e integridade Git** e **Chromium e Playwright**, conforme aparecem na execução verificada. Selecione GitHub Actions como origem dos checks quando essa opção estiver disponível.
+4. Confira com uma PR de teste que a integração fica bloqueada enquanto um dos checks estiver pendente ou falhar. Se o plano não oferecer a proteção, mantenha a verificação e a aprovação humana como procedimento manual.
+
+A proteção de branches está disponível para repositórios públicos no GitHub Free. A regra depende de decisão e configuração humanas. [Branches protegidas](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
